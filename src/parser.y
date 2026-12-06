@@ -21,17 +21,24 @@ static Ast *program_root;
 
 %union {
     int integer;
+    double floating;
     char *text;
+    AstType type;
     Ast *node;
     Ast *root;
 }
 
 %token <integer> NUMBER
+%token <integer> CHARACTER
+%token <floating> FLOAT_NUMBER
 %token <text> IDENTIFIER STRING
-%token ADAD AGAR WARNA JABTAK DIKHAO WAPIS KARDO
+%token ADAD HARF JUMLA ISHARIYA MUNTAQI FEHRIST KHALI SACH JHOOT
+%token AGAR WARNA JABTAK DIKHAO WAPIS KARDO
 %token LE GE EQ NE AND OR INVALID
 %type <root> program
 %type <node> statement_list statement block optional_else expression
+%type <node> expression_list
+%type <type> scalar_type
 
 %destructor { free($$); } <text>
 %destructor { ast_free($$); } <node>
@@ -56,13 +63,29 @@ statement_list:
 ;
 
 statement:
-    ADAD IDENTIFIER '=' expression KARDO { $$ = ast_binding(AST_DECL, $2, $4); }
+    scalar_type IDENTIFIER '=' expression KARDO { $$ = ast_typed_binding($1, $2, $4); }
   | IDENTIFIER '=' expression KARDO { $$ = ast_binding(AST_ASSIGN, $1, $3); }
+  | FEHRIST IDENTIFIER '[' NUMBER ']' KARDO { $$ = ast_array_decl($2, $4, NULL); }
+  | FEHRIST IDENTIFIER '[' NUMBER ']' '=' '{' expression_list '}' KARDO { $$ = ast_array_decl($2, $4, $8); }
+  | IDENTIFIER '[' expression ']' '=' expression KARDO { $$ = ast_array_assign($1, $3, $6); }
   | DIKHAO '(' expression ')' KARDO { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
-  | DIKHAO '(' STRING ')' KARDO { $$ = ast_print_string($3); }
   | AGAR '(' expression ')' block optional_else { $$ = ast_if($3, $5, $6); }
   | JABTAK '(' expression ')' block { $$ = ast_while($3, $5); }
   | WAPIS expression KARDO { $$ = ast_expression_statement(AST_RETURN, $2); }
+;
+
+scalar_type:
+    ADAD { $$ = TYPE_INT; }
+  | HARF { $$ = TYPE_CHAR; }
+  | JUMLA { $$ = TYPE_STRING; }
+  | ISHARIYA { $$ = TYPE_FLOAT; }
+  | MUNTAQI { $$ = TYPE_BOOL; }
+  | KHALI { $$ = TYPE_VOID; }
+;
+
+expression_list:
+    expression { $$ = $1; }
+  | expression_list ',' expression { $$ = ast_append($1, $3); }
 ;
 
 block:
@@ -76,7 +99,13 @@ optional_else:
 
 expression:
     NUMBER { $$ = ast_integer($1); }
+  | FLOAT_NUMBER { $$ = ast_float($1); }
+  | CHARACTER { $$ = ast_char($1); }
+  | STRING { $$ = ast_string($1); }
+  | SACH { $$ = ast_bool(1); }
+  | JHOOT { $$ = ast_bool(0); }
   | IDENTIFIER { $$ = ast_variable($1); }
+  | IDENTIFIER '[' expression ']' { $$ = ast_index($1, $3); }
   | '(' expression ')' { $$ = $2; }
   | expression '+' expression { $$ = ast_binary(OP_ADD, $1, $3); }
   | expression '-' expression { $$ = ast_binary(OP_SUB, $1, $3); }

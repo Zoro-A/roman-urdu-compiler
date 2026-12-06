@@ -54,6 +54,20 @@ z x se bara hay
 x z se chota hay
 z y se bara ya barabar hay
 x y se chota ya barabar hay'
+expected_datatypes='A
+Salam
+3.75
+1
+15
+ready'
+expected_typed_operations='1
+1
+1
+2.5
+1
+1
+4
+0'
 
 expect_output "interpreter demo" "$expected_demo" \
     bin/roman-urdu interpret examples/demo.ru
@@ -63,10 +77,16 @@ expect_output "interpreter comparisons" "$expected_comparisons" \
     bin/roman-urdu interpret examples/comparisons.ru
 expect_output "interpreter short circuit" "short circuit ok" \
     bin/roman-urdu interpret tests/programs/short_circuit.ru
+expect_output "interpreter datatypes" "$expected_datatypes" \
+    bin/roman-urdu interpret examples/datatypes.ru
+expect_output "interpreter typed operations" "$expected_typed_operations" \
+    bin/roman-urdu interpret tests/programs/typed_operations.ru
 
 compile_and_check demo examples/demo.ru "$expected_demo"
 compile_and_check factorial examples/factorial.ru "$expected_factorial"
 compile_and_check comparisons examples/comparisons.ru "$expected_comparisons"
+compile_and_check datatypes examples/datatypes.ru "$expected_datatypes"
+compile_and_check typed-operations tests/programs/typed_operations.ru "$expected_typed_operations"
 
 bin/roman-urdu build tests/programs/short_circuit.ru build/tests/short-circuit
 expect_output "AOT build command" "short circuit ok" build/tests/short-circuit
@@ -97,5 +117,15 @@ expect_failure "interpreter modulo by zero" "runtime error: modulo by zero" \
 bin/roman-urdu build tests/programs/modulo_zero.ru build/tests/modulo-zero
 expect_failure "native modulo by zero" "runtime error: modulo by zero" \
     build/tests/modulo-zero
+
+expect_failure "incompatible type" "incompatible declaration type" \
+    bin/roman-urdu interpret tests/programs/invalid_type.ru
+expect_failure "void variable" "khali cannot be a variable type" \
+    bin/roman-urdu compile tests/programs/invalid_void.ru build/tests/invalid.ll
+expect_failure "interpreter array bounds" "array index out of bounds" \
+    bin/roman-urdu interpret tests/programs/array_out_of_bounds.ru
+bin/roman-urdu build tests/programs/array_out_of_bounds.ru build/tests/array-out-of-bounds
+expect_failure "native array bounds" "array index out of bounds" \
+    build/tests/array-out-of-bounds
 
 printf 'All interpreter, compiler, semantic, and runtime tests passed.\n'
