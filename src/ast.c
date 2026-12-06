@@ -22,9 +22,13 @@ struct Symbol {
 
 typedef struct {
     Symbol *symbols;
+    Symbol *globals;
+    Ast *program;
+    AstType return_type;
+    int depth;
     int failed;
     int returned;
-    int return_value;
+    RuntimeValue return_value;
 } Runtime;
 
 static Ast *new_ast(AstKind kind) {
@@ -98,6 +102,29 @@ Ast *ast_array_assign(char *name, Ast *index, Ast *value) {
     node->as.array_assignment.name = name;
     node->as.array_assignment.index = index;
     node->as.array_assignment.value = value;
+    return node;
+}
+
+Ast *ast_param(AstType type, char *name) {
+    Ast *node = new_ast(AST_PARAM);
+    node->as.binding.name = name;
+    node->as.binding.type = type;
+    return node;
+}
+
+Ast *ast_function(AstType type, char *name, Ast *params, Ast *body) {
+    Ast *node = new_ast(AST_FUNCTION);
+    node->as.function.name = name;
+    node->as.function.return_type = type;
+    node->as.function.params = params;
+    node->as.function.body = body;
+    return node;
+}
+
+Ast *ast_call(char *name, Ast *args) {
+    Ast *node = new_ast(AST_CALL);
+    node->as.call.name = name;
+    node->as.call.args = args;
     return node;
 }
 
@@ -186,6 +213,18 @@ void ast_free(Ast *node) {
                 ast_free(node->as.array_assignment.index);
                 ast_free(node->as.array_assignment.value);
                 break;
+            case AST_PARAM:
+                free(node->as.binding.name);
+                break;
+            case AST_FUNCTION:
+                free(node->as.function.name);
+                ast_free(node->as.function.params);
+                ast_free(node->as.function.body);
+                break;
+            case AST_CALL:
+                free(node->as.call.name);
+                ast_free(node->as.call.args);
+                break;
             case AST_BINARY:
                 ast_free(node->as.operation.left);
                 ast_free(node->as.operation.right);
@@ -231,6 +270,9 @@ static Symbol *find_symbol(Runtime *runtime, const char *name) {
     for (symbol = runtime->symbols; symbol; symbol = symbol->next) {
         if (strcmp(symbol->name, name) == 0) return symbol;
     }
+    for (symbol = runtime->globals; symbol; symbol = symbol->next) {
+        if (strcmp(symbol->name, name) == 0) return symbol;
+    }
     return NULL;
 }
 
@@ -262,6 +304,57 @@ static int truth(RuntimeValue value) {
     return value.type == TYPE_FLOAT ? value.floating != 0 : value.integer != 0;
 }
 
+static void execute_list(Runtime *runtime, Ast *statement);
+static RuntimeValue evaluate(Runtime *runtime, Ast *expression);
+
+static void free_symbols(Symbol *symbol) {
+    while (symbol) {
+        Symbol *next = symbol->next;
+        free(symbol->items);
+        free(symbol);
+        symbol = next;
+    }
+}
+
+static RuntimeValue call_function(Runtime *runtime, Ast *call) {
+    Ast *function, *param, *arg;
+    Runtime frame = {0};
+    RuntimeValue value = int_value(0, TYPE_INT);
+    Symbol *symbol;
+    for (function = runtime->program; function; function = function->next)
+        if (function->kind == AST_FUNCTION && strcmp(function->as.function.name, call->as.call.name) == 0)
+            break;
+    if (!function || runtime->depth >= 128) {
+        runtime_error(runtime, function ? "function call depth exceeded" : "undefined function", call->as.call.name);
+        return value;
+    }
+    frame.program = runtime->program;
+    frame.return_type = function->as.function.return_type;
+    frame.globals = runtime->globals ? runtime->globals : runtime->symbols;
+    frame.depth = runtime->depth + 1;
+    param = function->as.function.params;
+    arg = call->as.call.args;
+    while (param && arg && !runtime->failed) {
+        value = evaluate(runtime, arg);
+        if (runtime->failed) break;
+        symbol = calloc(1, sizeof(*symbol));
+        if (!symbol) { runtime_error(runtime, "out of memory", NULL); break; }
+        symbol->name = param->as.binding.name;
+        symbol->type = param->as.binding.type;
+        symbol->value = symbol->type == TYPE_FLOAT && value.type != TYPE_FLOAT
+            ? float_value(value.integer) : value;
+        symbol->next = frame.symbols;
+        frame.symbols = symbol;
+        param = param->next;
+        arg = arg->next;
+    }
+    if (!runtime->failed) execute_list(&frame, function->as.function.body);
+    if (frame.failed) runtime->failed = 1;
+    value = frame.returned ? frame.return_value : int_value(0, function->as.function.return_type);
+    free_symbols(frame.symbols);
+    return value;
+}
+
 static RuntimeValue evaluate(Runtime *runtime, Ast *expression) {
     RuntimeValue left, right;
     Symbol *symbol;
@@ -284,6 +377,8 @@ static RuntimeValue evaluate(Runtime *runtime, Ast *expression) {
             if (symbol) return symbol->value;
             runtime_error(runtime, "undefined variable", expression->as.name);
             return int_value(0, TYPE_INT);
+        case AST_CALL:
+            return call_function(runtime, expression);
         case AST_INDEX:
             symbol = find_symbol(runtime, expression->as.indexed.name);
             left = evaluate(runtime, expression->as.indexed.index);
@@ -342,6 +437,11 @@ static void execute_list(Runtime *runtime, Ast *statement) {
     int index;
     while (statement && !runtime->failed && !runtime->returned) {
         switch (statement->kind) {
+            case AST_FUNCTION:
+                break;
+            case AST_CALL:
+                call_function(runtime, statement);
+                break;
             case AST_DECL:
             case AST_ARRAY_DECL:
                 if (find_symbol(runtime, statement->kind == AST_DECL ? statement->as.binding.name : statement->as.array.name)) {
@@ -410,7 +510,11 @@ static void execute_list(Runtime *runtime, Ast *statement) {
                 }
                 break;
             case AST_RETURN:
-                runtime->return_value = evaluate(runtime, statement->as.expression).integer;
+                runtime->return_value = statement->as.expression
+                    ? evaluate(runtime, statement->as.expression)
+                    : int_value(0, TYPE_VOID);
+                if (runtime->return_type == TYPE_FLOAT && runtime->return_value.type != TYPE_FLOAT)
+                    runtime->return_value = float_value(runtime->return_value.integer);
                 runtime->returned = !runtime->failed;
                 break;
             default:
@@ -423,14 +527,9 @@ static void execute_list(Runtime *runtime, Ast *statement) {
 
 int interpret(Ast *program) {
     Runtime runtime = {0};
-    Symbol *symbol;
+    runtime.program = program;
     execute_list(&runtime, program);
-    while (runtime.symbols) {
-        symbol = runtime.symbols->next;
-        free(runtime.symbols->items);
-        free(runtime.symbols);
-        runtime.symbols = symbol;
-    }
-    return runtime.failed ? 1 : runtime.return_value;
+    free_symbols(runtime.symbols);
+    return runtime.failed ? 1 : runtime.return_value.integer;
 }
 

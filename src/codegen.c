@@ -25,7 +25,11 @@ struct StringConstant {
 typedef struct {
     FILE *output;
     Variable *variables;
+    Variable *locals;
     StringConstant *strings;
+    Ast *program;
+    AstType return_type;
+    int in_function;
     int next_temporary;
     int next_label;
     char current_block[64];
@@ -49,6 +53,9 @@ static void codegen_error(Generator *generator, const char *format, ...) {
 
 static Variable *find_variable(Generator *generator, const char *name) {
     Variable *variable;
+    for (variable = generator->locals; variable; variable = variable->next) {
+        if (strcmp(variable->name, name) == 0) return variable;
+    }
     for (variable = generator->variables; variable; variable = variable->next) {
         if (strcmp(variable->name, name) == 0) return variable;
     }
@@ -57,7 +64,7 @@ static Variable *find_variable(Generator *generator, const char *name) {
 
 static void add_variable(Generator *generator, const char *name, AstType type, int size) {
     Variable *variable;
-    Variable **tail;
+    Variable **tail = generator->in_function ? &generator->locals : &generator->variables;
     if (find_variable(generator, name)) {
         codegen_error(generator, "variable already declared: %s", name);
         return;
@@ -67,9 +74,23 @@ static void add_variable(Generator *generator, const char *name, AstType type, i
     variable->name = name;
     variable->type = type;
     variable->size = size;
-    tail = &generator->variables;
     while (*tail) tail = &(*tail)->next;
     *tail = variable;
+}
+
+static void free_variables(Variable **list) {
+    while (*list) {
+        Variable *next = (*list)->next;
+        free(*list);
+        *list = next;
+    }
+}
+
+static char variable_prefix(Generator *generator, const char *name) {
+    Variable *variable;
+    for (variable = generator->locals; variable; variable = variable->next)
+        if (strcmp(variable->name, name) == 0) return '%';
+    return '@';
 }
 
 static void add_string(Generator *generator, Ast *node) {
@@ -98,6 +119,12 @@ static void collect_expression(Generator *generator, Ast *expression) {
             collect_expression(generator, expression->as.operation.right);
             break;
         case AST_INDEX: collect_expression(generator, expression->as.indexed.index); break;
+        case AST_CALL: {
+            Ast *arg;
+            for (arg = expression->as.call.args; arg; arg = arg->next)
+                collect_expression(generator, arg);
+            break;
+        }
         default: break;
     }
 }
@@ -106,6 +133,16 @@ static void collect_program(Generator *generator, Ast *statement) {
     Ast *item;
     while (statement && !generator->failed) {
         switch (statement->kind) {
+            case AST_FUNCTION: {
+                Ast *param;
+                generator->in_function = 1;
+                for (param = statement->as.function.params; param; param = param->next)
+                    add_variable(generator, param->as.binding.name, param->as.binding.type, 0);
+                collect_program(generator, statement->as.function.body);
+                free_variables(&generator->locals);
+                generator->in_function = 0;
+                break;
+            }
             case AST_DECL:
                 add_variable(generator, statement->as.binding.name, statement->as.binding.type, 0);
                 collect_expression(generator, statement->as.binding.value);
@@ -124,6 +161,9 @@ static void collect_program(Generator *generator, Ast *statement) {
             case AST_PRINT_EXPR:
             case AST_RETURN:
                 collect_expression(generator, statement->as.expression);
+                break;
+            case AST_CALL:
+                collect_expression(generator, statement);
                 break;
             case AST_IF:
                 collect_expression(generator, statement->as.conditional.condition);
@@ -170,7 +210,16 @@ static Value register_value(int number) {
 static StringConstant *find_string(Generator *generator, Ast *node);
 static Value emit_expression(Generator *generator, Ast *expression);
 
+static Ast *find_function(Generator *generator, const char *name) {
+    Ast *node;
+    for (node = generator->program; node; node = node->next)
+        if (node->kind == AST_FUNCTION && strcmp(node->as.function.name, name) == 0)
+            return node;
+    return NULL;
+}
+
 static const char *llvm_type(AstType type) {
+    if (type == TYPE_VOID) return "void";
     if (type == TYPE_FLOAT) return "double";
     if (type == TYPE_STRING) return "ptr";
     return "i32";
@@ -205,8 +254,8 @@ static Value array_pointer(Generator *generator, const char *name, Ast *index) {
     fputs("  call i32 (ptr, ...) @printf(ptr @.err.bounds)\n  call void @exit(i32 1)\n  unreachable\n", generator->output);
     begin_block(generator, "array.ok", good);
     address = temporary(generator);
-    fprintf(generator->output, "  %%t%d = getelementptr [%d x i32], ptr %%v_%s, i32 0, i32 %s\n",
-            address, variable->size, name, offset.text);
+    fprintf(generator->output, "  %%t%d = getelementptr [%d x i32], ptr %cv_%s, i32 0, i32 %s\n",
+            address, variable->size, variable_prefix(generator, name), name, offset.text);
     return register_value(address);
 }
 
@@ -237,9 +286,42 @@ static Value emit_expression(Generator *generator, Ast *expression) {
                 return left;
             }
             first = temporary(generator);
-            fprintf(generator->output, "  %%t%d = load %s, ptr %%v_%s\n", first,
-                    llvm_type(expression->type), expression->as.name);
+            fprintf(generator->output, "  %%t%d = load %s, ptr %cv_%s\n", first,
+                    llvm_type(expression->type), variable_prefix(generator, expression->as.name), expression->as.name);
             return register_value(first);
+        case AST_CALL: {
+            Ast *function = find_function(generator, expression->as.call.name);
+            Ast *arg, *param;
+            Value *arguments;
+            int count = 0, index = 0;
+            if (!function) { codegen_error(generator, "undefined function: %s", expression->as.call.name); return left; }
+            for (arg = expression->as.call.args; arg; arg = arg->next) ++count;
+            arguments = count ? calloc((size_t)count, sizeof(*arguments)) : NULL;
+            if (count && !arguments) { codegen_error(generator, "out of memory"); return left; }
+            param = function->as.function.params;
+            for (arg = expression->as.call.args; arg; arg = arg->next) {
+                arguments[index] = emit_expression(generator, arg);
+                if (param && param->as.binding.type == TYPE_FLOAT && arg->type != TYPE_FLOAT)
+                    arguments[index] = as_float(generator, arguments[index], arg->type);
+                if (param) param = param->next;
+                ++index;
+            }
+            first = temporary(generator);
+            if (expression->type == TYPE_VOID)
+                fprintf(generator->output, "  call void @f_%s(", expression->as.call.name);
+            else
+                fprintf(generator->output, "  %%t%d = call %s @f_%s(", first,
+                        llvm_type(expression->type), expression->as.call.name);
+            param = function->as.function.params;
+            for (index = 0; index < count; ++index) {
+                fprintf(generator->output, "%s%s %s", index ? ", " : "",
+                        llvm_type(param->as.binding.type), arguments[index].text);
+                param = param->next;
+            }
+            fputs(")\n", generator->output);
+            free(arguments);
+            return register_value(first);
+        }
         case AST_INDEX:
             left = array_pointer(generator, expression->as.indexed.name, expression->as.indexed.index);
             first = temporary(generator);
@@ -403,6 +485,11 @@ static int emit_statements(Generator *generator, Ast *statement) {
     int index;
     while (statement && !generator->failed) {
         switch (statement->kind) {
+            case AST_FUNCTION:
+                break;
+            case AST_CALL:
+                emit_expression(generator, statement);
+                break;
             case AST_DECL:
             case AST_ASSIGN:
                 variable = find_variable(generator, statement->as.binding.name);
@@ -413,18 +500,20 @@ static int emit_statements(Generator *generator, Ast *statement) {
                 value = emit_expression(generator, statement->as.binding.value);
                 if (variable->type == TYPE_FLOAT && statement->as.binding.value->type != TYPE_FLOAT)
                     value = as_float(generator, value, statement->as.binding.value->type);
-                fprintf(generator->output, "  store %s %s, ptr %%v_%s\n",
-                        llvm_type(variable->type), value.text, statement->as.binding.name);
+                fprintf(generator->output, "  store %s %s, ptr %cv_%s\n",
+                        llvm_type(variable->type), value.text,
+                        variable_prefix(generator, statement->as.binding.name), statement->as.binding.name);
                 break;
             case AST_ARRAY_DECL:
-                fprintf(generator->output, "  store [%d x i32] zeroinitializer, ptr %%v_%s\n",
-                        statement->as.array.size, statement->as.array.name);
+                fprintf(generator->output, "  store [%d x i32] zeroinitializer, ptr %cv_%s\n",
+                        statement->as.array.size, variable_prefix(generator, statement->as.array.name), statement->as.array.name);
                 index = 0;
                 for (item = statement->as.array.values; item; item = item->next) {
                     int address = temporary(generator);
                     value = emit_expression(generator, item);
-                    fprintf(generator->output, "  %%t%d = getelementptr [%d x i32], ptr %%v_%s, i32 0, i32 %d\n",
-                            address, statement->as.array.size, statement->as.array.name, index++);
+                    fprintf(generator->output, "  %%t%d = getelementptr [%d x i32], ptr %cv_%s, i32 0, i32 %d\n",
+                            address, statement->as.array.size, variable_prefix(generator, statement->as.array.name),
+                            statement->as.array.name, index++);
                     fprintf(generator->output, "  store i32 %s, ptr %%t%d\n", value.text, address);
                 }
                 break;
@@ -481,8 +570,14 @@ static int emit_statements(Generator *generator, Ast *statement) {
                 begin_block(generator, "while.end", end_label);
                 break;
             case AST_RETURN:
+                if (!statement->as.expression) {
+                    fputs("  ret void\n", generator->output);
+                    return 1;
+                }
                 value = emit_expression(generator, statement->as.expression);
-                fprintf(generator->output, "  ret i32 %s\n", value.text);
+                if (generator->return_type == TYPE_FLOAT && statement->as.expression->type != TYPE_FLOAT)
+                    value = as_float(generator, value, statement->as.expression->type);
+                fprintf(generator->output, "  ret %s %s\n", llvm_type(generator->return_type), value.text);
                 return 1;
             default:
                 codegen_error(generator, "invalid statement node");
@@ -507,11 +602,8 @@ static void emit_escaped_string(FILE *output, const char *text) {
 }
 
 static void free_generator(Generator *generator) {
-    while (generator->variables) {
-        Variable *next = generator->variables->next;
-        free(generator->variables);
-        generator->variables = next;
-    }
+    free_variables(&generator->locals);
+    free_variables(&generator->variables);
     while (generator->strings) {
         StringConstant *next = generator->strings->next;
         free(generator->strings);
@@ -519,12 +611,77 @@ static void free_generator(Generator *generator) {
     }
 }
 
+static void collect_locals(Generator *generator, Ast *statement) {
+    while (statement && !generator->failed) {
+        switch (statement->kind) {
+            case AST_DECL:
+                add_variable(generator, statement->as.binding.name, statement->as.binding.type, 0);
+                break;
+            case AST_ARRAY_DECL:
+                add_variable(generator, statement->as.array.name, TYPE_ARRAY, statement->as.array.size);
+                break;
+            case AST_IF:
+                collect_locals(generator, statement->as.conditional.then_branch);
+                collect_locals(generator, statement->as.conditional.else_branch);
+                break;
+            case AST_WHILE:
+                collect_locals(generator, statement->as.loop.body);
+                break;
+            default: break;
+        }
+        statement = statement->next;
+    }
+}
+
+static void emit_function(Generator *generator, Ast *function) {
+    Ast *param;
+    Variable *variable;
+    int terminated;
+    generator->in_function = 1;
+    generator->return_type = function->as.function.return_type;
+    generator->next_temporary = 0;
+    generator->next_label = 0;
+    for (param = function->as.function.params; param; param = param->next)
+        add_variable(generator, param->as.binding.name, param->as.binding.type, 0);
+    collect_locals(generator, function->as.function.body);
+    if (generator->failed) return;
+    fprintf(generator->output, "\ndefine %s @f_%s(",
+            llvm_type(generator->return_type), function->as.function.name);
+    for (param = function->as.function.params; param; param = param->next)
+        fprintf(generator->output, "%s%s %%p_%s", param == function->as.function.params ? "" : ", ",
+                llvm_type(param->as.binding.type), param->as.binding.name);
+    fputs(") {\nentry:\n", generator->output);
+    snprintf(generator->current_block, sizeof(generator->current_block), "entry");
+    for (variable = generator->locals; variable; variable = variable->next) {
+        if (variable->type == TYPE_ARRAY)
+            fprintf(generator->output, "  %%v_%s = alloca [%d x i32]\n", variable->name, variable->size);
+        else
+            fprintf(generator->output, "  %%v_%s = alloca %s\n", variable->name, llvm_type(variable->type));
+    }
+    for (param = function->as.function.params; param; param = param->next)
+        fprintf(generator->output, "  store %s %%p_%s, ptr %%v_%s\n",
+                llvm_type(param->as.binding.type), param->as.binding.name, param->as.binding.name);
+    terminated = emit_statements(generator, function->as.function.body);
+    if (!terminated && !generator->failed) {
+        if (generator->return_type == TYPE_VOID) fputs("  ret void\n", generator->output);
+        else fprintf(generator->output, "  ret %s %s\n", llvm_type(generator->return_type),
+                     generator->return_type == TYPE_STRING ? "null" :
+                     generator->return_type == TYPE_FLOAT ? "0.0" : "0");
+    }
+    fputs("}\n", generator->output);
+    free_variables(&generator->locals);
+    generator->in_function = 0;
+}
+
 int emit_llvm_ir(FILE *output, Ast *program) {
     Generator generator = {0};
     Variable *variable;
     StringConstant *string;
+    Ast *function;
     int terminated;
     generator.output = output;
+    generator.program = program;
+    generator.return_type = TYPE_INT;
     collect_program(&generator, program);
     if (generator.failed) { free_generator(&generator); return 1; }
 
@@ -544,17 +701,20 @@ int emit_llvm_ir(FILE *output, Ast *program) {
         emit_escaped_string(output, string->node->as.string);
         fputs("\"\n", output);
     }
-    fputs("\ndefine i32 @main() {\nentry:\n", output);
-    snprintf(generator.current_block, sizeof(generator.current_block), "entry");
     for (variable = generator.variables; variable; variable = variable->next) {
         if (variable->type == TYPE_ARRAY)
-            fprintf(output, "  %%v_%s = alloca [%d x i32]\n", variable->name, variable->size);
+            fprintf(output, "@v_%s = global [%d x i32] zeroinitializer\n", variable->name, variable->size);
         else
-            fprintf(output, "  %%v_%s = alloca %s\n", variable->name, llvm_type(variable->type));
+            fprintf(output, "@v_%s = global %s %s\n", variable->name, llvm_type(variable->type),
+                    variable->type == TYPE_STRING ? "null" : variable->type == TYPE_FLOAT ? "0.0" : "0");
     }
+    fputs("\ndefine i32 @main() {\nentry:\n", output);
+    snprintf(generator.current_block, sizeof(generator.current_block), "entry");
     terminated = emit_statements(&generator, program);
     if (!terminated && !generator.failed) fputs("  ret i32 0\n", output);
     fputs("}\n", output);
+    for (function = program; function && !generator.failed; function = function->next)
+        if (function->kind == AST_FUNCTION) emit_function(&generator, function);
     if (ferror(output)) codegen_error(&generator, "could not write LLVM IR");
     free_generator(&generator);
     return generator.failed ? 1 : 0;

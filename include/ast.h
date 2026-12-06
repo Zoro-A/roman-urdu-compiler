@@ -15,6 +15,9 @@ typedef enum {
     AST_ASSIGN,
     AST_ARRAY_DECL,
     AST_ARRAY_ASSIGN,
+    AST_PARAM,
+    AST_FUNCTION,
+    AST_CALL,
     AST_PRINT_EXPR,
     AST_PRINT_STRING,
     AST_IF,
@@ -58,6 +61,8 @@ struct Ast {
         struct { char *name; Ast *index; } indexed;
         struct { char *name; Ast *index; Ast *value; } array_assignment;
         struct { char *name; int size; Ast *values; } array;
+        struct { char *name; AstType return_type; Ast *params; Ast *body; } function;
+        struct { char *name; Ast *args; } call;
         struct { AstOp op; Ast *left; Ast *right; } operation;
         struct { char *name; Ast *value; AstType type; } binding;
         struct { Ast *condition; Ast *then_branch; Ast *else_branch; } conditional;
@@ -75,6 +80,9 @@ Ast *ast_variable(char *name);
 Ast *ast_index(char *name, Ast *index);
 Ast *ast_array_decl(char *name, int size, Ast *values);
 Ast *ast_array_assign(char *name, Ast *index, Ast *value);
+Ast *ast_param(AstType type, char *name);
+Ast *ast_function(AstType type, char *name, Ast *params, Ast *body);
+Ast *ast_call(char *name, Ast *args);
 Ast *ast_binary(AstOp op, Ast *left, Ast *right);
 Ast *ast_unary(AstOp op, Ast *operand);
 Ast *ast_binding(AstKind kind, char *name, Ast *value);
