@@ -13,13 +13,13 @@ Roman Urdu Compiler is a small educational programming language implemented for 
 
 ## Supported Language Features
 
-- Integer variables using `adad`
+- Typed variables using `adad`, `harf`, `jumla`, `ishariya`, and `muntaqi`; integer arrays using `fehrist`
 - Assignment and arithmetic: `+`, `-`, `*`, `/`, `%`
 - Comparisons: `chota hay` (`<`), `chota barabar` (`<=`), `bara hay` (`>`), `bara barabar` (`>=`), `barabar` (`==`), and `nahibarabar` (`!=`)
 - Boolean operators: `&&`, `||`, `!`
 - Conditional blocks using `agar` and `warna`
 - While loops using `jabtak`
-- Integer and string output using `dikhao`
+- Integer, character, string, floating-point, and Boolean output using `dikhao`
 - Program return values using `wapis`
 - Statement termination using `kardo`
 - Line comments beginning with `#` or `//`
@@ -148,6 +148,12 @@ Keyword reference:
 | Roman Urdu | Meaning |
 | --- | --- |
 | `adad` | Declare an integer variable |
+| `harf` | Declare a character variable |
+| `jumla` | Declare a string variable |
+| `ishariya` | Declare a floating-point variable |
+| `muntaqi` | Declare a Boolean variable (`sach` or `jhoot`) |
+| `fehrist` | Declare a fixed-size integer array |
+| `khali` | Reserved void type; functions are not implemented yet |
 | `agar` | If |
 | `warna` | Else |
 | `jabtak` | While |
@@ -161,7 +167,23 @@ Keyword reference:
 | `bara barabar` | Greater-than-or-equal comparison (`>=`) |
 | `chota barabar` | Less-than-or-equal comparison (`<=`) |
 
-Variables must be declared once, at top level, before they are assigned or used. The language uses a single program-wide integer namespace; declarations inside `agar`, `warna`, or `jabtak` blocks are rejected by the shared semantic checker. Integer expressions use signed 32-bit values. Interpreter and native modes both provide short-circuit Boolean evaluation and report division or modulo by zero.
+Variables must be declared once, at top level, before they are assigned or used. The language uses a single program-wide namespace; declarations inside `agar`, `warna`, or `jabtak` blocks are rejected by the shared semantic checker. `adad` and `fehrist` elements use signed 32-bit integers; `ishariya` uses C `double`. `jumla` values can be assigned, printed, and compared for equality, but string concatenation is not supported. `harf` uses single-quoted character literals. Boolean literals are `sach` and `jhoot`, printed as `1` and `0`. Interpreter and native modes both provide short-circuit Boolean evaluation and report division or modulo by zero.
+
+### Data type example
+
+```text
+harf letter = 'A' kardo
+jumla greeting = "Salam" kardo
+ishariya ratio = 7.5 / 2 kardo
+muntaqi ready = sach kardo
+fehrist values[3] = {10, 20, 30} kardo
+values[1] = 15 kardo
+dikhao(greeting) kardo
+dikhao(values[1]) kardo
+wapis 0 kardo
+```
+
+Arrays are fixed size, hold only `adad` values, and use zero-based indexes. Unspecified elements start at zero. An out-of-bounds index is a runtime error. `khali` is reserved for future function support and cannot declare a variable. See `examples/datatypes.ru` for a runnable example.
 
 ## Run the Automated Tests
 
@@ -171,7 +193,7 @@ Build the unified program and run end-to-end tests for both modes:
 make test
 ```
 
-The test suite checks demo, factorial, comparison, and short-circuit programs in both modes. It also checks direct AOT builds, syntax errors, integer overflow, invalid declarations, use-before-declaration, and matching division/modulo-by-zero behavior. Sanitizer builds can be run by overriding `CFLAGS`.
+The test suite checks demo, factorial, comparison, short-circuit, and typed programs in both modes. It also checks direct AOT builds, syntax errors, integer overflow, invalid declarations, use-before-declaration, type errors, array bounds, and matching division/modulo-by-zero behavior. Sanitizer builds can be run by overriding `CFLAGS`.
 
 Expected final line:
 
@@ -205,6 +227,8 @@ The image builds the project and runs all tests during image creation. Its defau
 - `examples/demo.ru` - Full demonstration of variables, branches, loops, strings, and arithmetic.
 - `examples/factorial.ru` - Small factorial example.
 - `examples/comparisons.ru` - Equality and inequality keyword example.
+- `examples/datatypes.ru` - Character, string, floating-point, Boolean, and array example.
+- `examples/getting_started.ru` - Minimal first program with integer addition.
 - `tests/run_tests.sh` - End-to-end positive and negative regression tests.
 - `tests/programs/` - Source programs used for semantic, parser, runtime, and short-circuit tests.
 - `Makefile` - Linux build, test, demo, and cleanup targets.

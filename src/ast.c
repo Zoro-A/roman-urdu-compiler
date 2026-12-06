@@ -5,9 +5,18 @@
 #include <string.h>
 
 typedef struct Symbol Symbol;
+typedef struct {
+    AstType type;
+    int integer;
+    double floating;
+    const char *string;
+} RuntimeValue;
 struct Symbol {
     char *name;
-    int value;
+    AstType type;
+    RuntimeValue value;
+    int *items;
+    int size;
     Symbol *next;
 };
 
@@ -34,9 +43,61 @@ Ast *ast_integer(int value) {
     return node;
 }
 
+Ast *ast_float(double value) {
+    Ast *node = new_ast(AST_FLOAT);
+    node->type = TYPE_FLOAT;
+    node->as.floating = value;
+    return node;
+}
+
+Ast *ast_char(int value) {
+    Ast *node = new_ast(AST_CHAR);
+    node->type = TYPE_CHAR;
+    node->as.integer = value;
+    return node;
+}
+
+Ast *ast_string(char *value) {
+    Ast *node = new_ast(AST_STRING);
+    node->type = TYPE_STRING;
+    node->as.string = value;
+    return node;
+}
+
+Ast *ast_bool(int value) {
+    Ast *node = new_ast(AST_BOOL);
+    node->type = TYPE_BOOL;
+    node->as.integer = value;
+    return node;
+}
+
 Ast *ast_variable(char *name) {
     Ast *node = new_ast(AST_VAR);
     node->as.name = name;
+    return node;
+}
+
+Ast *ast_index(char *name, Ast *index) {
+    Ast *node = new_ast(AST_INDEX);
+    node->as.indexed.name = name;
+    node->as.indexed.index = index;
+    return node;
+}
+
+Ast *ast_array_decl(char *name, int size, Ast *values) {
+    Ast *node = new_ast(AST_ARRAY_DECL);
+    node->type = TYPE_ARRAY;
+    node->as.array.name = name;
+    node->as.array.size = size;
+    node->as.array.values = values;
+    return node;
+}
+
+Ast *ast_array_assign(char *name, Ast *index, Ast *value) {
+    Ast *node = new_ast(AST_ARRAY_ASSIGN);
+    node->as.array_assignment.name = name;
+    node->as.array_assignment.index = index;
+    node->as.array_assignment.value = value;
     return node;
 }
 
@@ -59,6 +120,13 @@ Ast *ast_binding(AstKind kind, char *name, Ast *value) {
     Ast *node = new_ast(kind);
     node->as.binding.name = name;
     node->as.binding.value = value;
+    node->as.binding.type = TYPE_INT;
+    return node;
+}
+
+Ast *ast_typed_binding(AstType type, char *name, Ast *value) {
+    Ast *node = ast_binding(AST_DECL, name, value);
+    node->as.binding.type = type;
     return node;
 }
 
@@ -105,6 +173,19 @@ void ast_free(Ast *node) {
             case AST_VAR:
                 free(node->as.name);
                 break;
+            case AST_INDEX:
+                free(node->as.indexed.name);
+                ast_free(node->as.indexed.index);
+                break;
+            case AST_ARRAY_DECL:
+                free(node->as.array.name);
+                ast_free(node->as.array.values);
+                break;
+            case AST_ARRAY_ASSIGN:
+                free(node->as.array_assignment.name);
+                ast_free(node->as.array_assignment.index);
+                ast_free(node->as.array_assignment.value);
+                break;
             case AST_BINARY:
                 ast_free(node->as.operation.left);
                 ast_free(node->as.operation.right);
@@ -122,6 +203,7 @@ void ast_free(Ast *node) {
                 ast_free(node->as.expression);
                 break;
             case AST_PRINT_STRING:
+            case AST_STRING:
                 free(node->as.string);
                 break;
             case AST_IF:
@@ -134,6 +216,9 @@ void ast_free(Ast *node) {
                 ast_free(node->as.loop.body);
                 break;
             case AST_INT:
+            case AST_FLOAT:
+            case AST_CHAR:
+            case AST_BOOL:
                 break;
         }
         free(node);
@@ -155,59 +240,132 @@ static int runtime_error(Runtime *runtime, const char *message, const char *name
     return 0;
 }
 
-static int evaluate(Runtime *runtime, Ast *expression) {
-    int left;
-    int right;
+static RuntimeValue int_value(int integer, AstType type) {
+    RuntimeValue value = {0};
+    value.type = type;
+    value.integer = integer;
+    return value;
+}
+
+static RuntimeValue float_value(double floating) {
+    RuntimeValue value = {0};
+    value.type = TYPE_FLOAT;
+    value.floating = floating;
+    return value;
+}
+
+static double as_double(RuntimeValue value) {
+    return value.type == TYPE_FLOAT ? value.floating : value.integer;
+}
+
+static int truth(RuntimeValue value) {
+    return value.type == TYPE_FLOAT ? value.floating != 0 : value.integer != 0;
+}
+
+static RuntimeValue evaluate(Runtime *runtime, Ast *expression) {
+    RuntimeValue left, right;
     Symbol *symbol;
-    if (runtime->failed) return 0;
+    AstOp op;
+    double a, b;
+    if (runtime->failed) return int_value(0, TYPE_INT);
     switch (expression->kind) {
-        case AST_INT: return expression->as.integer;
+        case AST_INT: return int_value(expression->as.integer, TYPE_INT);
+        case AST_CHAR: return int_value(expression->as.integer, TYPE_CHAR);
+        case AST_BOOL: return int_value(expression->as.integer, TYPE_BOOL);
+        case AST_FLOAT: return float_value(expression->as.floating);
+        case AST_STRING: {
+            RuntimeValue value = {0};
+            value.type = TYPE_STRING;
+            value.string = expression->as.string;
+            return value;
+        }
         case AST_VAR:
             symbol = find_symbol(runtime, expression->as.name);
-            return symbol ? symbol->value : runtime_error(runtime, "undefined variable", expression->as.name);
+            if (symbol) return symbol->value;
+            runtime_error(runtime, "undefined variable", expression->as.name);
+            return int_value(0, TYPE_INT);
+        case AST_INDEX:
+            symbol = find_symbol(runtime, expression->as.indexed.name);
+            left = evaluate(runtime, expression->as.indexed.index);
+            if (!runtime->failed && symbol && left.integer >= 0 && left.integer < symbol->size)
+                return int_value(symbol->items[left.integer], TYPE_INT);
+            if (!runtime->failed) runtime_error(runtime, "array index out of bounds", expression->as.indexed.name);
+            return int_value(0, TYPE_INT);
         case AST_UNARY:
             left = evaluate(runtime, expression->as.operation.left);
-            return expression->as.operation.op == OP_NEG ? -left : !left;
+            if (expression->as.operation.op == OP_NOT) return int_value(!truth(left), TYPE_BOOL);
+            return left.type == TYPE_FLOAT ? float_value(-left.floating) : int_value(-left.integer, TYPE_INT);
         case AST_BINARY:
+            op = expression->as.operation.op;
             left = evaluate(runtime, expression->as.operation.left);
-            if (expression->as.operation.op == OP_AND && !left) return 0;
-            if (expression->as.operation.op == OP_OR && left) return 1;
+            if (runtime->failed) return int_value(0, TYPE_INT);
+            if (op == OP_AND && !truth(left)) return int_value(0, TYPE_BOOL);
+            if (op == OP_OR && truth(left)) return int_value(1, TYPE_BOOL);
             right = evaluate(runtime, expression->as.operation.right);
-            switch (expression->as.operation.op) {
-                case OP_ADD: return left + right;
-                case OP_SUB: return left - right;
-                case OP_MUL: return left * right;
-                case OP_DIV: return right ? left / right : runtime_error(runtime, "division by zero", NULL);
-                case OP_MOD: return right ? left % right : runtime_error(runtime, "modulo by zero", NULL);
-                case OP_LT: return left < right;
-                case OP_LE: return left <= right;
-                case OP_GT: return left > right;
-                case OP_GE: return left >= right;
-                case OP_EQ: return left == right;
-                case OP_NE: return left != right;
-                case OP_AND: return left && right;
-                case OP_OR: return left || right;
-                default: return runtime_error(runtime, "invalid binary operator", NULL);
+            if (runtime->failed) return int_value(0, TYPE_INT);
+            if (op == OP_AND) return int_value(truth(right), TYPE_BOOL);
+            if (op == OP_OR) return int_value(truth(right), TYPE_BOOL);
+            if (left.type == TYPE_STRING && right.type == TYPE_STRING) {
+                int comparison = strcmp(left.string, right.string);
+                return int_value(op == OP_EQ ? comparison == 0 : comparison != 0, TYPE_BOOL);
             }
-        default: return runtime_error(runtime, "invalid expression", NULL);
+            a = as_double(left);
+            b = as_double(right);
+            if ((op == OP_DIV || op == OP_MOD) && b == 0) {
+                runtime_error(runtime, op == OP_DIV ? "division by zero" : "modulo by zero", NULL);
+                return int_value(0, TYPE_INT);
+            }
+            switch (op) {
+                case OP_ADD: return expression->type == TYPE_FLOAT ? float_value(a + b) : int_value(left.integer + right.integer, TYPE_INT);
+                case OP_SUB: return expression->type == TYPE_FLOAT ? float_value(a - b) : int_value(left.integer - right.integer, TYPE_INT);
+                case OP_MUL: return expression->type == TYPE_FLOAT ? float_value(a * b) : int_value(left.integer * right.integer, TYPE_INT);
+                case OP_DIV: return expression->type == TYPE_FLOAT ? float_value(a / b) : int_value(left.integer / right.integer, TYPE_INT);
+                case OP_MOD: return int_value(left.integer % right.integer, TYPE_INT);
+                case OP_LT: return int_value(a < b, TYPE_BOOL);
+                case OP_LE: return int_value(a <= b, TYPE_BOOL);
+                case OP_GT: return int_value(a > b, TYPE_BOOL);
+                case OP_GE: return int_value(a >= b, TYPE_BOOL);
+                case OP_EQ: return int_value(a == b, TYPE_BOOL);
+                case OP_NE: return int_value(a != b, TYPE_BOOL);
+                default: runtime_error(runtime, "invalid binary operator", NULL); return int_value(0, TYPE_INT);
+            }
+        default:
+            runtime_error(runtime, "invalid expression", NULL);
+            return int_value(0, TYPE_INT);
     }
 }
 
 static void execute_list(Runtime *runtime, Ast *statement) {
-    int value;
+    RuntimeValue value;
     Symbol *symbol;
+    Ast *item;
+    int index;
     while (statement && !runtime->failed && !runtime->returned) {
         switch (statement->kind) {
             case AST_DECL:
-                if (find_symbol(runtime, statement->as.binding.name)) {
-                    runtime_error(runtime, "variable already declared", statement->as.binding.name);
+            case AST_ARRAY_DECL:
+                if (find_symbol(runtime, statement->kind == AST_DECL ? statement->as.binding.name : statement->as.array.name)) {
+                    runtime_error(runtime, "variable already declared", statement->kind == AST_DECL ? statement->as.binding.name : statement->as.array.name);
                     break;
                 }
-                value = evaluate(runtime, statement->as.binding.value);
                 symbol = calloc(1, sizeof(*symbol));
                 if (!symbol) { runtime_error(runtime, "out of memory", NULL); break; }
-                symbol->name = statement->as.binding.name;
-                symbol->value = value;
+                if (statement->kind == AST_DECL) {
+                    symbol->name = statement->as.binding.name;
+                    symbol->type = statement->as.binding.type;
+                    symbol->value = evaluate(runtime, statement->as.binding.value);
+                    if (symbol->type == TYPE_FLOAT && symbol->value.type != TYPE_FLOAT)
+                        symbol->value = float_value(symbol->value.integer);
+                } else {
+                    symbol->name = statement->as.array.name;
+                    symbol->type = TYPE_ARRAY;
+                    symbol->size = statement->as.array.size;
+                    symbol->items = calloc((size_t)symbol->size, sizeof(int));
+                    if (!symbol->items) { free(symbol); runtime_error(runtime, "out of memory", NULL); break; }
+                    index = 0;
+                    for (item = statement->as.array.values; item && !runtime->failed; item = item->next)
+                        symbol->items[index++] = evaluate(runtime, item).integer;
+                }
                 symbol->next = runtime->symbols;
                 runtime->symbols = symbol;
                 break;
@@ -215,26 +373,44 @@ static void execute_list(Runtime *runtime, Ast *statement) {
                 symbol = find_symbol(runtime, statement->as.binding.name);
                 if (!symbol) { runtime_error(runtime, "undefined variable", statement->as.binding.name); break; }
                 symbol->value = evaluate(runtime, statement->as.binding.value);
+                if (symbol->type == TYPE_FLOAT && symbol->value.type != TYPE_FLOAT)
+                    symbol->value = float_value(symbol->value.integer);
+                break;
+            case AST_ARRAY_ASSIGN:
+                symbol = find_symbol(runtime, statement->as.array_assignment.name);
+                value = evaluate(runtime, statement->as.array_assignment.index);
+                index = value.integer;
+                if (runtime->failed) break;
+                if (!symbol || index < 0 || index >= symbol->size) {
+                    runtime_error(runtime, "array index out of bounds", statement->as.array_assignment.name);
+                    break;
+                }
+                symbol->items[index] = evaluate(runtime, statement->as.array_assignment.value).integer;
                 break;
             case AST_PRINT_EXPR:
                 value = evaluate(runtime, statement->as.expression);
-                if (!runtime->failed) printf("%d\n", value);
+                if (!runtime->failed) {
+                    if (value.type == TYPE_STRING) puts(value.string);
+                    else if (value.type == TYPE_CHAR) printf("%c\n", value.integer);
+                    else if (value.type == TYPE_FLOAT) printf("%g\n", value.floating);
+                    else printf("%d\n", value.integer);
+                }
                 break;
             case AST_PRINT_STRING:
                 puts(statement->as.string);
                 break;
             case AST_IF:
                 value = evaluate(runtime, statement->as.conditional.condition);
-                if (value) execute_list(runtime, statement->as.conditional.then_branch);
+                if (truth(value)) execute_list(runtime, statement->as.conditional.then_branch);
                 else execute_list(runtime, statement->as.conditional.else_branch);
                 break;
             case AST_WHILE:
-                while (!runtime->failed && !runtime->returned && evaluate(runtime, statement->as.loop.condition)) {
+                while (!runtime->failed && !runtime->returned && truth(evaluate(runtime, statement->as.loop.condition))) {
                     execute_list(runtime, statement->as.loop.body);
                 }
                 break;
             case AST_RETURN:
-                runtime->return_value = evaluate(runtime, statement->as.expression);
+                runtime->return_value = evaluate(runtime, statement->as.expression).integer;
                 runtime->returned = !runtime->failed;
                 break;
             default:
@@ -251,6 +427,7 @@ int interpret(Ast *program) {
     execute_list(&runtime, program);
     while (runtime.symbols) {
         symbol = runtime.symbols->next;
+        free(runtime.symbols->items);
         free(runtime.symbols);
         runtime.symbols = symbol;
     }

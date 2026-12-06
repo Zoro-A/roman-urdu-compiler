@@ -3,6 +3,7 @@
 %{
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +52,14 @@ static int parse_integer(const char *text, int *value) {
 "//"[^\n]*               ;
 "#"[^\n]*                ;
 "adad"                   return ADAD;
+"harf"                   return HARF;
+"jumla"                  return JUMLA;
+"ishariya"               return ISHARIYA;
+"muntaqi"                return MUNTAQI;
+"fehrist"                return FEHRIST;
+"khali"                  return KHALI;
+"sach"                   return SACH;
+"jhoot"                  return JHOOT;
 "agar"                   return AGAR;
 "warna"                  return WARNA;
 "jabtak"                 return JABTAK;
@@ -69,6 +78,15 @@ static int parse_integer(const char *text, int *value) {
 "!="                     return NE;
 "&&"                     return AND;
 "||"                     return OR;
+[0-9]+\.[0-9]+           {
+                             errno = 0;
+                             yylval.floating = strtod(yytext, NULL);
+                             if (errno == ERANGE || !isfinite(yylval.floating)) {
+                                 fprintf(stderr, "line %d: floating literal is out of range: %s\n", yylineno, yytext);
+                                 return INVALID;
+                             }
+                             return FLOAT_NUMBER;
+                         }
 [0-9]+                   {
                              if (!parse_integer(yytext, &yylval.integer)) {
                                  fprintf(stderr, "line %d: integer literal is out of range: %s\n", yylineno, yytext);
@@ -77,8 +95,14 @@ static int parse_integer(const char *text, int *value) {
                              return NUMBER;
                          }
 \"([^\"\\]|\\.)*\"       { yylval.text = decode_string(yytext, (size_t)yyleng); return STRING; }
+\'([^\'\\]|\\[nt\'\\])\' {
+                             yylval.integer = yytext[1] == '\\'
+                                 ? (yytext[2] == 'n' ? '\n' : yytext[2] == 't' ? '\t' : yytext[2])
+                                 : (unsigned char)yytext[1];
+                             return CHARACTER;
+                         }
 [A-Za-z_][A-Za-z0-9_]*  { yylval.text = copy_text(yytext, (size_t)yyleng); return IDENTIFIER; }
-[(){}=+*/%<>!-]          return yytext[0];
+[(){}\[\],=+*/%<>!-]    return yytext[0];
 .                        { fprintf(stderr, "line %d: unexpected character '%s'\n", yylineno, yytext); return yytext[0]; }
 
 %%
