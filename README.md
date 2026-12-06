@@ -19,6 +19,7 @@ Roman Urdu Compiler is a small educational programming language implemented for 
 - Boolean operators: `&&`, `||`, `!`
 - Conditional blocks using `agar` and `warna`
 - While loops using `jabtak`
+- Named functions with typed parameters, return values, recursion, and `khali` functions
 - Integer, character, string, floating-point, and Boolean output using `dikhao`
 - Program return values using `wapis`
 - Statement termination using `kardo`
@@ -153,7 +154,7 @@ Keyword reference:
 | `ishariya` | Declare a floating-point variable |
 | `muntaqi` | Declare a Boolean variable (`sach` or `jhoot`) |
 | `fehrist` | Declare a fixed-size integer array |
-| `khali` | Reserved void type; functions are not implemented yet |
+| `khali` | Function with no return value; not a variable or parameter type |
 | `agar` | If |
 | `warna` | Else |
 | `jabtak` | While |
@@ -167,7 +168,7 @@ Keyword reference:
 | `bara barabar` | Greater-than-or-equal comparison (`>=`) |
 | `chota barabar` | Less-than-or-equal comparison (`<=`) |
 
-Variables must be declared once, at top level, before they are assigned or used. The language uses a single program-wide namespace; declarations inside `agar`, `warna`, or `jabtak` blocks are rejected by the shared semantic checker. `adad` and `fehrist` elements use signed 32-bit integers; `ishariya` uses C `double`. `jumla` values can be assigned, printed, and compared for equality, but string concatenation is not supported. `harf` uses single-quoted character literals. Boolean literals are `sach` and `jhoot`, printed as `1` and `0`. Interpreter and native modes both provide short-circuit Boolean evaluation and report division or modulo by zero.
+Global variables must be declared once, at top level, before they are assigned or used. Functions can declare local variables at the top level of their bodies. Declarations inside `agar`, `warna`, or `jabtak` blocks are rejected. `adad` and `fehrist` elements use signed 32-bit integers; `ishariya` uses C `double`. `jumla` values can be assigned, printed, and compared for equality, but string concatenation is not supported. `harf` uses single-quoted character literals. Boolean literals are `sach` and `jhoot`, printed as `1` and `0`. Interpreter and native modes both provide short-circuit Boolean evaluation and report division or modulo by zero.
 
 ### Data type example
 
@@ -183,7 +184,28 @@ dikhao(values[1]) kardo
 wapis 0 kardo
 ```
 
-Arrays are fixed size, hold only `adad` values, and use zero-based indexes. Unspecified elements start at zero. An out-of-bounds index is a runtime error. `khali` is reserved for future function support and cannot declare a variable. See `examples/datatypes.ru` for a runnable example.
+Arrays are fixed size, hold only `adad` values, and use zero-based indexes. Unspecified elements start at zero. An out-of-bounds index is a runtime error. `khali` cannot declare a variable. See `examples/datatypes.ru` for a runnable example.
+
+### Functions
+
+Define a function at program top level with a return type, name, typed parameters, and body:
+
+```text
+adad jama(adad a, adad b) {
+    wapis a + b kardo
+}
+
+khali show(jumla text) {
+    dikhao(text) kardo
+    wapis kardo
+}
+
+dikhao(jama(2, 3)) kardo
+show("done") kardo
+wapis 0 kardo
+```
+
+Calls can appear in expressions or as standalone statements. Functions can be called before their definitions and can call themselves recursively. Parameters support `adad`, `harf`, `jumla`, `ishariya`, and `muntaqi`; arrays are not supported as parameters. A non-`khali` function must return a value on every control-flow path. A `khali` function can use `wapis kardo` or return implicitly at its closing brace. `wapis` at program top level still sets process exit status. Interpreter limits nested function calls to 128 frames. See `examples/functions.ru` for recursion and typed-return examples.
 
 ## Run the Automated Tests
 
@@ -193,7 +215,7 @@ Build the unified program and run end-to-end tests for both modes:
 make test
 ```
 
-The test suite checks demo, factorial, comparison, short-circuit, and typed programs in both modes. It also checks direct AOT builds, syntax errors, integer overflow, invalid declarations, use-before-declaration, type errors, array bounds, and matching division/modulo-by-zero behavior. Sanitizer builds can be run by overriding `CFLAGS`.
+The test suite checks demo, factorial, comparison, short-circuit, typed, and function programs in both modes. It also checks direct AOT builds, syntax errors, integer overflow, invalid declarations, use-before-declaration, type errors, function call errors, array bounds, and matching division/modulo-by-zero behavior. Sanitizer builds can be run by overriding `CFLAGS`.
 
 Expected final line:
 
@@ -228,6 +250,7 @@ The image builds the project and runs all tests during image creation. Its defau
 - `examples/factorial.ru` - Small factorial example.
 - `examples/comparisons.ru` - Equality and inequality keyword example.
 - `examples/datatypes.ru` - Character, string, floating-point, Boolean, and array example.
+- `examples/functions.ru` - Typed functions, recursion, and a `khali` function.
 - `examples/getting_started.ru` - Minimal first program with integer addition.
 - `tests/run_tests.sh` - End-to-end positive and negative regression tests.
 - `tests/programs/` - Source programs used for semantic, parser, runtime, and short-circuit tests.

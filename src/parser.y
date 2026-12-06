@@ -37,7 +37,7 @@ static Ast *program_root;
 %token LE GE EQ NE AND OR INVALID
 %type <root> program
 %type <node> statement_list statement block optional_else expression
-%type <node> expression_list
+%type <node> expression_list argument_list parameter_list parameter
 %type <type> scalar_type
 
 %destructor { free($$); } <text>
@@ -64,14 +64,17 @@ statement_list:
 
 statement:
     scalar_type IDENTIFIER '=' expression KARDO { $$ = ast_typed_binding($1, $2, $4); }
+  | scalar_type IDENTIFIER '(' parameter_list ')' block { $$ = ast_function($1, $2, $4, $6); }
   | IDENTIFIER '=' expression KARDO { $$ = ast_binding(AST_ASSIGN, $1, $3); }
   | FEHRIST IDENTIFIER '[' NUMBER ']' KARDO { $$ = ast_array_decl($2, $4, NULL); }
   | FEHRIST IDENTIFIER '[' NUMBER ']' '=' '{' expression_list '}' KARDO { $$ = ast_array_decl($2, $4, $8); }
   | IDENTIFIER '[' expression ']' '=' expression KARDO { $$ = ast_array_assign($1, $3, $6); }
+  | IDENTIFIER '(' argument_list ')' KARDO { $$ = ast_call($1, $3); }
   | DIKHAO '(' expression ')' KARDO { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
   | AGAR '(' expression ')' block optional_else { $$ = ast_if($3, $5, $6); }
   | JABTAK '(' expression ')' block { $$ = ast_while($3, $5); }
   | WAPIS expression KARDO { $$ = ast_expression_statement(AST_RETURN, $2); }
+  | WAPIS KARDO { $$ = ast_expression_statement(AST_RETURN, NULL); }
 ;
 
 scalar_type:
@@ -86,6 +89,21 @@ scalar_type:
 expression_list:
     expression { $$ = $1; }
   | expression_list ',' expression { $$ = ast_append($1, $3); }
+;
+
+argument_list:
+    %empty { $$ = NULL; }
+  | expression_list { $$ = $1; }
+;
+
+parameter_list:
+    %empty { $$ = NULL; }
+  | parameter { $$ = $1; }
+  | parameter_list ',' parameter { $$ = ast_append($1, $3); }
+;
+
+parameter:
+    scalar_type IDENTIFIER { $$ = ast_param($1, $2); }
 ;
 
 block:
@@ -106,6 +124,7 @@ expression:
   | JHOOT { $$ = ast_bool(0); }
   | IDENTIFIER { $$ = ast_variable($1); }
   | IDENTIFIER '[' expression ']' { $$ = ast_index($1, $3); }
+  | IDENTIFIER '(' argument_list ')' { $$ = ast_call($1, $3); }
   | '(' expression ')' { $$ = $2; }
   | expression '+' expression { $$ = ast_binary(OP_ADD, $1, $3); }
   | expression '-' expression { $$ = ast_binary(OP_SUB, $1, $3); }

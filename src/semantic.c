@@ -14,8 +14,19 @@ struct Name {
 
 typedef struct {
     Name *names;
+    Ast *program;
+    AstType return_type;
+    int in_function;
     int failed;
 } Checker;
+
+static Ast *find_function(Checker *checker, const char *text) {
+    Ast *node;
+    for (node = checker->program; node; node = node->next)
+        if (node->kind == AST_FUNCTION && strcmp(node->as.function.name, text) == 0)
+            return node;
+    return NULL;
+}
 
 static Name *find_name(Checker *checker, const char *text) {
     Name *name;
@@ -34,7 +45,7 @@ static void semantic_error(Checker *checker, const char *message, const char *na
 
 static void add_name(Checker *checker, const char *text, AstType type, int size) {
     Name *name;
-    if (find_name(checker, text)) {
+    if (find_name(checker, text) || find_function(checker, text)) {
         semantic_error(checker, "variable already declared", text);
         return;
     }
@@ -57,6 +68,31 @@ static int numeric(AstType type) {
 static int assignable(AstType target, AstType source) {
     return target == source || (target == TYPE_FLOAT &&
            (source == TYPE_INT || source == TYPE_CHAR));
+}
+
+static AstType check_expression(Checker *checker, Ast *expression);
+
+static AstType check_call(Checker *checker, Ast *call, int allow_void) {
+    Ast *function = find_function(checker, call->as.call.name);
+    Ast *param, *arg;
+    if (!function) {
+        semantic_error(checker, "undefined function", call->as.call.name);
+        return TYPE_VOID;
+    }
+    param = function->as.function.params;
+    arg = call->as.call.args;
+    while (param && arg && !checker->failed) {
+        if (!assignable(param->as.binding.type, check_expression(checker, arg)) && !checker->failed)
+            semantic_error(checker, "incompatible function argument", call->as.call.name);
+        param = param->next;
+        arg = arg->next;
+    }
+    if ((param || arg) && !checker->failed)
+        semantic_error(checker, "wrong number of function arguments", call->as.call.name);
+    call->type = function->as.function.return_type;
+    if (call->type == TYPE_VOID && !allow_void && !checker->failed)
+        semantic_error(checker, "khali function cannot be used as a value", call->as.call.name);
+    return call->type;
 }
 
 static AstType check_expression(Checker *checker, Ast *expression) {
@@ -83,6 +119,8 @@ static AstType check_expression(Checker *checker, Ast *expression) {
                 semantic_error(checker, "array needs an index", expression->as.name);
             } else expression->type = name->type;
             break;
+        case AST_CALL:
+            return check_call(checker, expression, 0);
         case AST_INDEX:
             name = find_name(checker, expression->as.indexed.name);
             if (!name) semantic_error(checker, "variable used before declaration", expression->as.indexed.name);
@@ -142,6 +180,10 @@ static void check_statements(Checker *checker, Ast *statement, int top_level) {
     int count;
     while (statement && !checker->failed) {
         switch (statement->kind) {
+            case AST_FUNCTION:
+                if (checker->in_function || !top_level)
+                    semantic_error(checker, "functions are only allowed at top level", statement->as.function.name);
+                break;
             case AST_DECL:
                 if (!top_level) {
                     semantic_error(checker, "variable declarations are only allowed at top level",
@@ -198,9 +240,22 @@ static void check_statements(Checker *checker, Ast *statement, int top_level) {
             case AST_PRINT_EXPR:
                 check_expression(checker, statement->as.expression);
                 break;
+            case AST_CALL:
+                check_call(checker, statement, 1);
+                break;
             case AST_RETURN:
-                if (check_expression(checker, statement->as.expression) != TYPE_INT && !checker->failed)
+                if (!statement->as.expression) {
+                    if (!checker->in_function || checker->return_type != TYPE_VOID)
+                        semantic_error(checker, "wapis needs a return value", NULL);
+                } else if (checker->in_function) {
+                    if (checker->return_type == TYPE_VOID)
+                        semantic_error(checker, "khali function cannot return a value", NULL);
+                    else if (!assignable(checker->return_type,
+                                         check_expression(checker, statement->as.expression)) && !checker->failed)
+                        semantic_error(checker, "incompatible return type", NULL);
+                } else if (check_expression(checker, statement->as.expression) != TYPE_INT && !checker->failed) {
                     semantic_error(checker, "wapis needs adad", NULL);
+                }
                 break;
             case AST_PRINT_STRING:
                 break;
@@ -225,10 +280,53 @@ static void check_statements(Checker *checker, Ast *statement, int top_level) {
     }
 }
 
+static int always_returns(Ast *statement) {
+    for (; statement; statement = statement->next) {
+        if (statement->kind == AST_RETURN) return 1;
+        if (statement->kind == AST_IF && statement->as.conditional.else_branch &&
+            always_returns(statement->as.conditional.then_branch) &&
+            always_returns(statement->as.conditional.else_branch)) return 1;
+    }
+    return 0;
+}
+
 int semantic_check(Ast *program) {
     Checker checker = {0};
+    Ast *node, *previous, *param;
+    Name *global_names;
     Name *next;
+    checker.program = program;
+    for (node = program; node && !checker.failed; node = node->next) {
+        if (node->kind != AST_FUNCTION) continue;
+        for (previous = program; previous != node; previous = previous->next)
+            if (previous->kind == AST_FUNCTION &&
+                strcmp(previous->as.function.name, node->as.function.name) == 0) {
+                semantic_error(&checker, "function already declared", node->as.function.name);
+                break;
+            }
+        for (param = node->as.function.params; param && !checker.failed; param = param->next)
+            if (param->as.binding.type == TYPE_VOID)
+                semantic_error(&checker, "khali cannot be a parameter type", param->as.binding.name);
+    }
     check_statements(&checker, program, 1);
+    global_names = checker.names;
+    for (node = program; node && !checker.failed; node = node->next) {
+        if (node->kind != AST_FUNCTION) continue;
+        checker.in_function = 1;
+        checker.return_type = node->as.function.return_type;
+        for (param = node->as.function.params; param && !checker.failed; param = param->next)
+            add_name(&checker, param->as.binding.name, param->as.binding.type, 0);
+        if (!checker.failed) check_statements(&checker, node->as.function.body, 1);
+        if (!checker.failed && checker.return_type != TYPE_VOID &&
+            !always_returns(node->as.function.body))
+            semantic_error(&checker, "function needs a return value", node->as.function.name);
+        while (checker.names != global_names) {
+            next = checker.names->next;
+            free(checker.names);
+            checker.names = next;
+        }
+        checker.in_function = 0;
+    }
     while (checker.names) {
         next = checker.names->next;
         free(checker.names);
