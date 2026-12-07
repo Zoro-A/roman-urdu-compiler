@@ -13,13 +13,14 @@ Roman Urdu Compiler is a small educational programming language implemented for 
 
 ## Supported Language Features
 
-- Integer variables using `adad`
+- Typed variables using `adad`, `harf`, `jumla`, `ishariya`, and `muntaqi`; integer arrays using `fehrist`
 - Assignment and arithmetic: `+`, `-`, `*`, `/`, `%`
 - Comparisons: `chota hay` (`<`), `chota barabar` (`<=`), `bara hay` (`>`), `bara barabar` (`>=`), `barabar` (`==`), and `nahibarabar` (`!=`)
 - Boolean operators: `&&`, `||`, `!`
 - Conditional blocks using `agar` and `warna`
 - While loops using `jabtak`
-- Integer and string output using `dikhao`
+- Named functions with typed parameters, return values, recursion, and `khali` functions
+- Integer, character, string, floating-point, and Boolean output using `dikhao`
 - Program return values using `wapis`
 - Statement termination using `kardo`
 - Line comments beginning with `#` or `//`
@@ -148,11 +149,17 @@ Keyword reference:
 | Roman Urdu | Meaning |
 | --- | --- |
 | `adad` | Declare an integer variable |
+| `harf` | Declare a character variable |
+| `jumla` | Declare a string variable |
+| `ishariya` | Declare a floating-point variable |
+| `muntaqi` | Declare a Boolean variable (`sach` or `jhoot`) |
+| `fehrist` | Declare a fixed-size integer array |
+| `khali` | Function with no return value; not a variable or parameter type |
 | `agar` | If |
 | `warna` | Else |
 | `jabtak` | While |
-| `dikhao` | Print a string or integer expression |
-| `wapis` | Return from the program |
+| `dikhao` | Print a scalar expression |
+| `wapis` | Return from a function or the program |
 | `kardo` | End a statement |
 | `barabar` | Equal comparison (`==`) |
 | `nahibarabar` | Not-equal comparison (`!=`) |
@@ -161,7 +168,44 @@ Keyword reference:
 | `bara barabar` | Greater-than-or-equal comparison (`>=`) |
 | `chota barabar` | Less-than-or-equal comparison (`<=`) |
 
-Variables must be declared once, at top level, before they are assigned or used. The language uses a single program-wide integer namespace; declarations inside `agar`, `warna`, or `jabtak` blocks are rejected by the shared semantic checker. Integer expressions use signed 32-bit values. Interpreter and native modes both provide short-circuit Boolean evaluation and report division or modulo by zero.
+Global variables must be declared once, at top level, before they are assigned or used. Functions can declare local variables at the top level of their bodies. Declarations inside `agar`, `warna`, or `jabtak` blocks are rejected. `adad` and `fehrist` elements use signed 32-bit integers; `ishariya` uses C `double`. `jumla` values can be assigned, printed, and compared for equality, but string concatenation is not supported. `harf` uses single-quoted character literals. Boolean literals are `sach` and `jhoot`, printed as `1` and `0`. Interpreter and native modes both provide short-circuit Boolean evaluation and report division or modulo by zero.
+
+### Data type example
+
+```text
+harf letter = 'A' kardo
+jumla greeting = "Salam" kardo
+ishariya ratio = 7.5 / 2 kardo
+muntaqi ready = sach kardo
+fehrist values[3] = {10, 20, 30} kardo
+values[1] = 15 kardo
+dikhao(greeting) kardo
+dikhao(values[1]) kardo
+wapis 0 kardo
+```
+
+Arrays are fixed size, hold only `adad` values, and use zero-based indexes. Unspecified elements start at zero. An out-of-bounds index is a runtime error. `khali` cannot declare a variable. See `examples/datatypes.ru` for a runnable example.
+
+### Functions
+
+Define a function at program top level with a return type, name, typed parameters, and body:
+
+```text
+adad jama(adad a, adad b) {
+    wapis a + b kardo
+}
+
+khali show(jumla text) {
+    dikhao(text) kardo
+    wapis kardo
+}
+
+dikhao(jama(2, 3)) kardo
+show("done") kardo
+wapis 0 kardo
+```
+
+Calls can appear in expressions or as standalone statements. Functions can be called before their definitions and can call themselves recursively. Parameters support `adad`, `harf`, `jumla`, `ishariya`, and `muntaqi`; arrays are not supported as parameters. A non-`khali` function must return a value on every control-flow path. A `khali` function can use `wapis kardo` or return implicitly at its closing brace. `wapis` at program top level still sets process exit status. Interpreter limits nested function calls to 128 frames. See `examples/functions.ru` for recursion and typed-return examples.
 
 ## Run the Automated Tests
 
@@ -171,7 +215,7 @@ Build the unified program and run end-to-end tests for both modes:
 make test
 ```
 
-The test suite checks demo, factorial, comparison, and short-circuit programs in both modes. It also checks direct AOT builds, syntax errors, integer overflow, invalid declarations, use-before-declaration, and matching division/modulo-by-zero behavior. Sanitizer builds can be run by overriding `CFLAGS`.
+The test suite checks demo, factorial, comparison, short-circuit, typed, and function programs in both modes. It also checks direct AOT builds, syntax errors, integer overflow, invalid declarations, use-before-declaration, type errors, function call errors, array bounds, and matching division/modulo-by-zero behavior. Sanitizer builds can be run by overriding `CFLAGS`.
 
 Expected final line:
 
@@ -200,11 +244,14 @@ The image builds the project and runs all tests during image creation. Its defau
 - `include/frontend.h` - Shared parser interface.
 - `include/semantic.h` - Shared semantic validation interface.
 - `src/ast.c` - AST construction, cleanup, symbol table, and interpreter execution.
-- `src/semantic.c` - Declaration and variable-use validation shared by both modes.
-- `src/codegen.c` - LLVM IR emission for expressions, variables, output, branches, and loops.
+- `src/semantic.c` - Shared type, declaration, function-call, and return validation.
+- `src/codegen.c` - LLVM IR emission for expressions, variables, arrays, functions, output, branches, and loops.
 - `examples/demo.ru` - Full demonstration of variables, branches, loops, strings, and arithmetic.
 - `examples/factorial.ru` - Small factorial example.
 - `examples/comparisons.ru` - Equality and inequality keyword example.
+- `examples/datatypes.ru` - Character, string, floating-point, Boolean, and array example.
+- `examples/functions.ru` - Typed functions, recursion, and a `khali` function.
+- `examples/getting_started.ru` - Minimal first program with integer addition.
 - `tests/run_tests.sh` - End-to-end positive and negative regression tests.
 - `tests/programs/` - Source programs used for semantic, parser, runtime, and short-circuit tests.
 - `Makefile` - Linux build, test, demo, and cleanup targets.
@@ -221,7 +268,7 @@ Generated files are placed under `build/` and `bin/`; both directories can be re
 - `flex: command not found` or `bison: command not found`: install the packages listed under Arch Linux Dependencies.
 - `clang: command not found`: install it with `sudo pacman -S clang`.
 - `line N: syntax error`: check for a missing `kardo`, parenthesis, or brace near the reported line.
-- `semantic error`: declare each variable once at top level before assigning or reading it.
+- `semantic error`: check declaration order, types, function arguments, and returns. Globals and function-local variables belong at the top level of their respective bodies.
 - `runtime error: division by zero` or `runtime error: modulo by zero`: correct the expression or input value.
 - `Permission denied` when running a script: invoke it through `sh tests/run_tests.sh`; executable permission is not required in that form.
 

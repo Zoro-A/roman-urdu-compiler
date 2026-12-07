@@ -1,3 +1,5 @@
+// Command-line entry point. Selects interpret, compile, or build; build calls Clang
+
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
