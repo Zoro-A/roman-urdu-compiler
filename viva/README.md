@@ -19,5 +19,11 @@ Suggested schedule:
 2. Day 2: drills on paper, then the agent prompt in "missing line" mode.
 3. Day 3: swap — quiz each other on the *seams* (Part 1 ↔ 2: parser actions call `ast_*`;
    Part 2 ↔ 3: codegen reads `Ast`; Part 1 ↔ 3: `build_executable` runs clang).
-4. Before the viva: on an Arch/Linux machine run `make clean && make test && make demo`
-   so you can demo live.
+4. Before the viva: on a Linux machine run `make clean && make test && make demo`
+   (34 checks, ends with `all tests passed`) so you can demo live.
+   On Maahi's Windows laptop this works in WSL: `wsl -d pdc`, then
+   `cd "/mnt/d/Compiler Construction Project/roman-urdu-compiler"`.
+
+Updated for the current code (typed values `ishariya`/`harf`/`jumla`/`muntaqi`, `fehrist`
+arrays, and functions). Every error message, IR listing and "what breaks" row in these docs was
+checked by actually running the compiler (Ubuntu 24.04, flex 2.6.4, bison 3.8.2, clang 18).
