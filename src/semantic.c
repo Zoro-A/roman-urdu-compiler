@@ -1,3 +1,4 @@
+// Checks declarations, types, function calls, and return paths.
 #include "semantic.h"
 
 #include <stdio.h>

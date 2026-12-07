@@ -1,3 +1,4 @@
+// Converts AST into LLVM IR.
 #include "codegen.h"
 
 #include <stdarg.h>

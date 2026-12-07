@@ -1,3 +1,4 @@
+// Creates and frees AST nodes; also executes programs in interpreter mode.
 #include "ast.h"
 
 #include <stdio.h>
