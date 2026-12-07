@@ -6,9 +6,9 @@
 | File | Lines | What it is |
 | --- | --- | --- |
 | `include/ast.h` | 100 | `AstKind`, `AstType`, `AstOp`, the tagged-union `struct Ast`, prototypes |
-| `src/ast.c` | 536 | node constructors, `ast_append`, `ast_free`, and the whole interpreter |
+| `src/ast.c` | 553 | node constructors, `ast_append`, `ast_free`, and the whole interpreter |
 | `include/semantic.h` | 9 | `int semantic_check(Ast *program);` |
-| `src/semantic.c` | 338 | symbol table, type checking, function checking, return-path checking |
+| `src/semantic.c` | 339 | symbol table, type checking, function checking, return-path checking |
 
 **One level deep:** the parser (Part 1) calls your `ast_*` constructors in its actions;
 `main.c: load_program()` calls `semantic_check()` then either `interpret()` (yours) or
@@ -536,15 +536,32 @@ static void execute_list(Runtime *runtime, Ast *statement) {
                 }
                 symbol->items[index] = evaluate(runtime, statement->as.array_assignment.value).integer;
                 break;
-            case AST_PRINT_EXPR:
-                value = evaluate(runtime, statement->as.expression);
-                if (!runtime->failed) {
-                    if (value.type == TYPE_STRING) puts(value.string);
-                    else if (value.type == TYPE_CHAR) printf("%c\n", value.integer);
-                    else if (value.type == TYPE_FLOAT) printf("%g\n", value.floating);
-                    else printf("%d\n", value.integer);   // adad and muntaqi (1/0)
+            case AST_PRINT_EXPR: {                             // dikhao(a, b, c): one or more values
+                RuntimeValue *values;
+                int count = 0;
+                for (item = statement->as.expression; item; item = item->next) ++count;
+                values = calloc((size_t)count, sizeof(*values));
+                if (!values) {
+                    runtime_error(runtime, "out of memory", NULL);
+                    break;
                 }
+                index = 0;                                     /* evaluate every value first */
+                for (item = statement->as.expression; item && !runtime->failed; item = item->next)
+                    values[index++] = evaluate(runtime, item);
+                if (!runtime->failed) {                        /* then print them, space-separated */
+                    for (index = 0; index < count; ++index) {
+                        value = values[index];
+                        if (index) putchar(' ');
+                        if (value.type == TYPE_STRING) fputs(value.string, stdout);
+                        else if (value.type == TYPE_CHAR) putchar(value.integer);
+                        else if (value.type == TYPE_FLOAT) printf("%g", value.floating);
+                        else printf("%d", value.integer);   // adad and muntaqi (1/0)
+                    }
+                    putchar('\n');
+                }
+                free(values);
                 break;
+            }
             case AST_PRINT_STRING:
                 puts(statement->as.string);               // dead code: the parser no longer creates it
                 break;
@@ -810,8 +827,9 @@ static void check_statements(Checker *checker, Ast *statement, int top_level) {
                 if (check_expression(checker, statement->as.array_assignment.value) != TYPE_INT && !checker->failed)
                     semantic_error(checker, "array element must be adad", NULL);
                 break;
-            case AST_PRINT_EXPR:
-                check_expression(checker, statement->as.expression);
+            case AST_PRINT_EXPR:                                   // check every value in dikhao(a, b, c)
+                for (value = statement->as.expression; value && !checker->failed; value = value->next)
+                    check_expression(checker, value);
                 break;
             case AST_CALL:
                 check_call(checker, statement, 1);                 // a khali call is fine as a statement
@@ -1168,15 +1186,23 @@ Each frame's `globals` is the top-level symbol list, so all of them could read `
     </details>
 23. `execute_list`: the two lines that push a new symbol.
     → `symbol->next = runtime->symbols;` `runtime->symbols = symbol;`
-24. `execute_list`: the `AST_PRINT_EXPR` printing chain.
+24. `execute_list`: the `AST_PRINT_EXPR` printing loop (after all values were evaluated).
     <details><summary>answer</summary>
 
     ```c
-    if (value.type == TYPE_STRING) puts(value.string);
-    else if (value.type == TYPE_CHAR) printf("%c\n", value.integer);
-    else if (value.type == TYPE_FLOAT) printf("%g\n", value.floating);
-    else printf("%d\n", value.integer);
+    for (index = 0; index < count; ++index) {
+        value = values[index];
+        if (index) putchar(' ');
+        if (value.type == TYPE_STRING) fputs(value.string, stdout);
+        else if (value.type == TYPE_CHAR) putchar(value.integer);
+        else if (value.type == TYPE_FLOAT) printf("%g", value.floating);
+        else printf("%d", value.integer);
+    }
+    putchar('\n');
     ```
+    Why evaluate everything first? `dikhao("pehle", 10 / z)` with `z = 0` must print only the
+    error, not `pehle` followed by an error on the same line (tested: both modes print only
+    `runtime error: division by zero`).
     </details>
 25. `execute_list`: the `AST_WHILE` case.
     <details><summary>answer</summary>

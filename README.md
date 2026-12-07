@@ -158,7 +158,7 @@ Keyword reference:
 | `agar` | If |
 | `warna` | Else |
 | `jabtak` | While |
-| `dikhao` | Print a scalar expression |
+| `dikhao` | Print one or more scalar expressions, e.g. `dikhao("Factorial ye ha", factorial) kardo`; values are separated by a space |
 | `wapis` | Return from a function or the program |
 | `kardo` | End a statement |
 | `barabar` | Equal comparison (`==`) |

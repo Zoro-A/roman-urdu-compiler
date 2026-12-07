@@ -6,6 +6,6 @@ jabtak (n bara hay 1) {
     n = n - 1 kardo
 }
 
-dikhao(factorial) kardo
+dikhao("Factorial ye ha", factorial) kardo
 wapis 0 kardo
 

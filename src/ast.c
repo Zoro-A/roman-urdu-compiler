@@ -488,15 +488,32 @@ static void execute_list(Runtime *runtime, Ast *statement) {
                 }
                 symbol->items[index] = evaluate(runtime, statement->as.array_assignment.value).integer;
                 break;
-            case AST_PRINT_EXPR:
-                value = evaluate(runtime, statement->as.expression);
-                if (!runtime->failed) {
-                    if (value.type == TYPE_STRING) puts(value.string);
-                    else if (value.type == TYPE_CHAR) printf("%c\n", value.integer);
-                    else if (value.type == TYPE_FLOAT) printf("%g\n", value.floating);
-                    else printf("%d\n", value.integer);
+            case AST_PRINT_EXPR: {
+                RuntimeValue *values;
+                int count = 0;
+                for (item = statement->as.expression; item; item = item->next) ++count;
+                values = calloc((size_t)count, sizeof(*values));
+                if (!values) {
+                    runtime_error(runtime, "out of memory", NULL);
+                    break;
                 }
+                index = 0;                                     /* evaluate every value first */
+                for (item = statement->as.expression; item && !runtime->failed; item = item->next)
+                    values[index++] = evaluate(runtime, item);
+                if (!runtime->failed) {                        /* then print them, space-separated */
+                    for (index = 0; index < count; ++index) {
+                        value = values[index];
+                        if (index) putchar(' ');
+                        if (value.type == TYPE_STRING) fputs(value.string, stdout);
+                        else if (value.type == TYPE_CHAR) putchar(value.integer);
+                        else if (value.type == TYPE_FLOAT) printf("%g", value.floating);
+                        else printf("%d", value.integer);
+                    }
+                    putchar('\n');
+                }
+                free(values);
                 break;
+            }
             case AST_PRINT_STRING:
                 puts(statement->as.string);
                 break;

@@ -389,7 +389,7 @@ statement:
   | FEHRIST IDENTIFIER '[' NUMBER ']' '=' '{' expression_list '}' KARDO { $$ = ast_array_decl($2, $4, $8); }
   | IDENTIFIER '[' expression ']' '=' expression KARDO    { $$ = ast_array_assign($1, $3, $6); }
   | IDENTIFIER '(' argument_list ')' KARDO                { $$ = ast_call($1, $3); }
-  | DIKHAO '(' expression ')' KARDO                       { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
+  | DIKHAO '(' expression_list ')' KARDO                  { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
   | AGAR '(' expression ')' block optional_else           { $$ = ast_if($3, $5, $6); }
   | JABTAK '(' expression ')' block                       { $$ = ast_while($3, $5); }
   | WAPIS expression KARDO                                { $$ = ast_expression_statement(AST_RETURN, $2); }
@@ -408,9 +408,12 @@ What each line means:
   zeros) or with `= { list }`. An empty `{}` is a syntax error (`expression_list` is non-empty).
 - **Array element assignment** and **call statement** both start with `IDENTIFIER`; the next token
   (`[` or `(`) decides.
-- **`dikhao`**: there used to be a separate `DIKHAO '(' STRING ')'` rule; now `STRING` is an
-  ordinary expression, so one rule prints every type. (`ast_print_string` / `AST_PRINT_STRING`
-  still exist in `ast.c` but the parser never creates them any more — dead code.)
+- **`dikhao`**: takes an `expression_list`, so it prints one or more values:
+  `dikhao("Factorial ye ha", factorial) kardo` prints `Factorial ye ha 120` (values separated by
+  a space, one newline at the end, like Python's `print`). The values stay chained through `->next`
+  in the one `AST_PRINT_EXPR` node. There used to be a separate `DIKHAO '(' STRING ')'` rule; now
+  `STRING` is an ordinary expression, so one rule prints every type. (`ast_print_string` /
+  `AST_PRINT_STRING` still exist in `ast.c` but the parser never creates them any more — dead code.)
 - **`wapis`** has two forms; `WAPIS KARDO` passes `NULL` as the expression (used by `khali`
   functions; at top level the semantic checker rejects it: `wapis needs a return value`).
 
@@ -981,7 +984,7 @@ Cover the answer, write the line, then open it. The examiner will most likely de
     <details><summary>answer</summary>
 
     ```yacc
-    | DIKHAO '(' expression ')' KARDO { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
+    | DIKHAO '(' expression_list ')' KARDO { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
     | AGAR '(' expression ')' block optional_else { $$ = ast_if($3, $5, $6); }
     | JABTAK '(' expression ')' block { $$ = ast_while($3, $5); }
     ```

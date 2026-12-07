@@ -239,7 +239,8 @@ static void check_statements(Checker *checker, Ast *statement, int top_level) {
                     semantic_error(checker, "array element must be adad", NULL);
                 break;
             case AST_PRINT_EXPR:
-                check_expression(checker, statement->as.expression);
+                for (value = statement->as.expression; value && !checker->failed; value = value->next)
+                    check_expression(checker, value);
                 break;
             case AST_CALL:
                 check_call(checker, statement, 1);

@@ -47,7 +47,11 @@ compile_and_check() {
 expected_demo='y bara hai
 1 se 5 tak jama:
 15'
-expected_factorial='120'
+expected_factorial='Factorial ye ha 120'
+expected_print_many='Factorial ye ha 120
+1 2.5 A end 1
+2 1 5
+akela'
 expected_comparisons='x aur y barabar hain
 x aur z barabar nahi hain
 z x se bara hay
@@ -96,6 +100,8 @@ expect_output "interpreter functions" "$expected_functions" \
     bin/roman-urdu interpret examples/functions.ru
 expect_output "interpreter function types" "$expected_function_types" \
     bin/roman-urdu interpret tests/programs/functions_types.ru
+expect_output "interpreter print many" "$expected_print_many" \
+    bin/roman-urdu interpret tests/programs/print_many.ru
 
 compile_and_check demo examples/demo.ru "$expected_demo"
 compile_and_check factorial examples/factorial.ru "$expected_factorial"
@@ -104,6 +110,7 @@ compile_and_check datatypes examples/datatypes.ru "$expected_datatypes"
 compile_and_check typed-operations tests/programs/typed_operations.ru "$expected_typed_operations"
 compile_and_check functions examples/functions.ru "$expected_functions"
 compile_and_check function-types tests/programs/functions_types.ru "$expected_function_types"
+compile_and_check print-many tests/programs/print_many.ru "$expected_print_many"
 
 bin/roman-urdu build tests/programs/short_circuit.ru build/tests/short-circuit
 expect_output "AOT build command" "short circuit ok" build/tests/short-circuit
@@ -151,5 +158,7 @@ expect_failure "void function as value" "khali function cannot be used as a valu
     bin/roman-urdu compile tests/programs/functions_void_value.ru build/tests/invalid.ll
 expect_failure "missing function return" "function needs a return value" \
     bin/roman-urdu interpret tests/programs/functions_missing_return.ru
+expect_failure "void function in print" "khali function cannot be used as a value" \
+    bin/roman-urdu interpret tests/programs/print_void_value.ru
 
 printf 'All interpreter, compiler, semantic, and runtime tests passed.\n'

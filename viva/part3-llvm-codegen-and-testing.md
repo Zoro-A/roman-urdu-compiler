@@ -6,8 +6,8 @@
 | File | Lines | What it is |
 | --- | --- | --- |
 | `include/codegen.h` | 10 | `int emit_llvm_ir(FILE *output, Ast *program);` |
-| `src/codegen.c` | 723 | AST → LLVM IR text (globals, functions, arrays, floats, strings) |
-| `tests/run_tests.sh` | 155 | 34 end-to-end checks of both modes |
+| `src/codegen.c` | 759 | AST → LLVM IR text (globals, functions, arrays, floats, strings) |
+| `tests/run_tests.sh` | 164 | 37 end-to-end checks of both modes |
 | `tests/programs/*.ru` | — | test inputs (good and bad programs) |
 | `Dockerfile`, `.dockerignore`, `.gitattributes` | — | reproducible Arch Linux build |
 
@@ -278,7 +278,9 @@ static void collect_program(Generator *generator, Ast *statement) {
                 collect_expression(generator, statement->as.array_assignment.index);
                 collect_expression(generator, statement->as.array_assignment.value);
                 break;
-            case AST_PRINT_EXPR:
+            case AST_PRINT_EXPR:                                  // every value of dikhao(a, b, c)
+                for (item = statement->as.expression; item; item = item->next) collect_expression(generator, item);
+                break;
             case AST_RETURN:
                 collect_expression(generator, statement->as.expression);
                 break;
@@ -671,15 +673,48 @@ static Value emit_expression(Generator *generator, Ast *expression) {
                 }
                 break;
             case AST_PRINT_EXPR:
-                value = emit_expression(generator, statement->as.expression);
-                fprintf(generator->output,
-                        "  call i32 (ptr, ...) @printf(ptr @.fmt.%s, %s %s)\n",
-                        statement->as.expression->type == TYPE_STRING ? "str" :
-                        statement->as.expression->type == TYPE_CHAR ? "char" :
-                        statement->as.expression->type == TYPE_FLOAT ? "float" : "int",
-                        llvm_type(statement->as.expression->type), value.text);
+                if (!statement->as.expression->next) {         /* one value: printf("%d\n", v) */
+                    value = emit_expression(generator, statement->as.expression);
+                    fprintf(generator->output,
+                            "  call i32 (ptr, ...) @printf(ptr @.fmt.%s, %s %s)\n",
+                            statement->as.expression->type == TYPE_STRING ? "str" :
+                            statement->as.expression->type == TYPE_CHAR ? "char" :
+                            statement->as.expression->type == TYPE_FLOAT ? "float" : "int",
+                            llvm_type(statement->as.expression->type), value.text);
+                    break;
+                }
+                {                                              /* several values: a b c\n */
+                    Value *values;
+                    int count = 0;
+                    for (item = statement->as.expression; item; item = item->next) ++count;
+                    values = calloc((size_t)count, sizeof(*values));
+                    if (!values) {
+                        codegen_error(generator, "out of memory");
+                        return 0;
+                    }
+                    index = 0;                                 /* evaluate every value first */
+                    for (item = statement->as.expression; item; item = item->next)
+                        values[index++] = emit_expression(generator, item);
+                    index = 0;                                 /* then print them */
+                    for (item = statement->as.expression; item; item = item->next, ++index) {
+                        if (index) fputs("  call i32 (ptr, ...) @printf(ptr @.fmt.space)\n", generator->output);
+                        fprintf(generator->output,
+                                "  call i32 (ptr, ...) @printf(ptr @.fmt.%s.part, %s %s)\n",
+                                item->type == TYPE_STRING ? "str" :
+                                item->type == TYPE_CHAR ? "char" :
+                                item->type == TYPE_FLOAT ? "float" : "int",
+                                llvm_type(item->type), values[index].text);
+                    }
+                    fputs("  call i32 (ptr, ...) @printf(ptr @.fmt.newline)\n", generator->output);
+                    free(values);
+                }
                 break;
 ```
+- **`dikhao` with one value** uses the old single `printf` with a `\n` format, so its IR is unchanged.
+  **With several values** (`dikhao("Factorial ye ha", factorial)`), all values are evaluated first
+  (same reason as call arguments: their instructions must come before the `printf`s, and an error in
+  a later value must stop the line before anything is printed). Then one `printf` per value uses the
+  `.part` formats (no newline), `@.fmt.space` goes between them, and `@.fmt.newline` ends the line.
 - Array initialiser indices are **literals 0, 1, 2 …**, and the checker guarantees `count ≤ size`. So no bounds check is needed there.
 - `store [N x i32] zeroinitializer` resets the array every time the declaration runs (once, at top level).
 - For a **variadic** function such as `printf`, the call must spell out the function type: `call i32 (ptr, ...) @printf(...)`.
@@ -849,6 +884,12 @@ int emit_llvm_ir(FILE *output, Ast *program) {
     fputs("@.fmt.str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n", output);
     fputs("@.fmt.char = private unnamed_addr constant [4 x i8] c\"%c\\0A\\00\"\n", output);
     fputs("@.fmt.float = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\"\n", output);
+    fputs("@.fmt.int.part = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n", output);     // no newline:
+    fputs("@.fmt.str.part = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n", output);     // used by
+    fputs("@.fmt.char.part = private unnamed_addr constant [3 x i8] c\"%c\\00\"\n", output);    // dikhao(a, b)
+    fputs("@.fmt.float.part = private unnamed_addr constant [3 x i8] c\"%g\\00\"\n", output);
+    fputs("@.fmt.space = private unnamed_addr constant [2 x i8] c\" \\00\"\n", output);
+    fputs("@.fmt.newline = private unnamed_addr constant [2 x i8] c\"\\0A\\00\"\n", output);
     fputs("@.err.division = private unnamed_addr constant [33 x i8] c\"runtime error: division by zero\\0A\\00\"\n", output);
     fputs("@.err.modulo = private unnamed_addr constant [31 x i8] c\"runtime error: modulo by zero\\0A\\00\"\n", output);
     fputs("@.err.bounds = private unnamed_addr constant [42 x i8] c\"runtime error: array index out of bounds\\0A\\00\"\n", output);
@@ -878,6 +919,7 @@ int emit_llvm_ir(FILE *output, Ast *program) {
 ```
 **Byte counts (count them on paper):**
 - `%d\n\0` = 4 bytes, so `[4 x i8]` (same for `%s`, `%c` and `%g`).
+- The `.part` formats have no newline: `%d\0` = **3** bytes. `" \0"` and `"\n\0"` = **2** bytes.
 - `runtime error: division by zero` = 15 + 16 = 31 characters, + `\n` + `\0` = **33**.
 - `runtime error: modulo by zero` = 15 + 14 = 29, + 2 = **31**.
 - `runtime error: array index out of bounds` = 15 + 25 = 40, + 2 = **42**.
@@ -889,8 +931,9 @@ In the C source, `%%` prints `%`, and `\\0A` prints the two characters `\0A`, wh
 
 ## C. Real IR traces (copied from `compile` output)
 
-### C1. `examples/factorial.ru` (globals + while loop)
+### C1. `examples/factorial.ru` (globals + while loop + a two-value `dikhao`)
 ```llvm
+@.str.0 = private unnamed_addr constant [16 x i8] c"Factorial ye ha\00"
 @v_n = global i32 0
 @v_factorial = global i32 0
 
@@ -919,11 +962,15 @@ while.body.1:
 
 while.end.2:
   %t9 = load i32, ptr @v_factorial
-  call i32 (ptr, ...) @printf(ptr @.fmt.int, i32 %t9)
+  call i32 (ptr, ...) @printf(ptr @.fmt.str.part, ptr @.str.0)     ; dikhao("Factorial ye ha", factorial)
+  call i32 (ptr, ...) @printf(ptr @.fmt.space)
+  call i32 (ptr, ...) @printf(ptr @.fmt.int.part, i32 %t9)
+  call i32 (ptr, ...) @printf(ptr @.fmt.newline)
   ret i32 0
 }
 ```
 CFG: `entry → while.cond.0 ⇄ while.body.1`, and `while.cond.0 → while.end.2`. The final `ret i32 0` comes from the program's own `wapis 0`.
+Output: `Factorial ye ha 120`. `"Factorial ye ha"` is 15 characters + `\0` = `[16 x i8]`.
 
 ### C2. Short-circuit: `adad a = 1 kardo  adad b = 0 kardo  dikhao(a && b) kardo`
 ```llvm
@@ -1096,7 +1143,7 @@ array.ok.1:
 
 ---
 
-## D. Testing: `tests/run_tests.sh` (34 checks)
+## D. Testing: `tests/run_tests.sh` (37 checks)
 
 ```sh
 #!/bin/sh
@@ -1132,14 +1179,14 @@ compile_and_check() {      # Phase 2 path, done by hand: compile → clang → r
 - `set +e` … `set -e`: with `-e` active, a failing command inside `$( )` would abort the script before we could check its status.
 - `2>&1` merges the error output. That lets `expect_failure` match messages from stderr (interpreter) and stdout (native runtime errors) the same way.
 
-What the 34 checks cover:
+What the 37 checks cover:
 
 | Group | Checks |
 | --- | --- |
-| Interpreter, correct output (8) | demo, factorial, comparisons, short circuit, datatypes, typed operations, functions, function types |
-| Compiler via `compile` + `clang` (7) | demo, factorial, comparisons, datatypes, typed operations, functions, function types |
+| Interpreter, correct output (9) | demo, factorial, comparisons, short circuit, datatypes, typed operations, functions, function types, print many |
+| Compiler via `compile` + `clang` (8) | demo, factorial, comparisons, datatypes, typed operations, functions, function types, print many |
 | `build` command (1) | short circuit |
-| Semantic errors (10) | use before declaration ×2 (interpret + compile), assignment before declaration, duplicate, nested declaration, incompatible type, void variable, wrong function arguments, void function as value, missing function return |
+| Semantic errors (11) | use before declaration ×2 (interpret + compile), assignment before declaration, duplicate, nested declaration, incompatible type, void variable, wrong function arguments, void function as value, void function inside `dikhao(…)`, missing function return |
 | Lexer/parser errors (2) | syntax error, integer overflow (literal out of range) |
 | Runtime errors (6) | division by zero ×2, modulo by zero ×2, array bounds ×2 (interpreter + native each) |
 

@@ -70,7 +70,7 @@ statement:
   | FEHRIST IDENTIFIER '[' NUMBER ']' '=' '{' expression_list '}' KARDO { $$ = ast_array_decl($2, $4, $8); }
   | IDENTIFIER '[' expression ']' '=' expression KARDO { $$ = ast_array_assign($1, $3, $6); }
   | IDENTIFIER '(' argument_list ')' KARDO { $$ = ast_call($1, $3); }
-  | DIKHAO '(' expression ')' KARDO { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
+  | DIKHAO '(' expression_list ')' KARDO { $$ = ast_expression_statement(AST_PRINT_EXPR, $3); }
   | AGAR '(' expression ')' block optional_else { $$ = ast_if($3, $5, $6); }
   | JABTAK '(' expression ')' block { $$ = ast_while($3, $5); }
   | WAPIS expression KARDO { $$ = ast_expression_statement(AST_RETURN, $2); }

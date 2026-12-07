@@ -160,6 +160,8 @@ static void collect_program(Generator *generator, Ast *statement) {
                 collect_expression(generator, statement->as.array_assignment.value);
                 break;
             case AST_PRINT_EXPR:
+                for (item = statement->as.expression; item; item = item->next) collect_expression(generator, item);
+                break;
             case AST_RETURN:
                 collect_expression(generator, statement->as.expression);
                 break;
@@ -527,13 +529,41 @@ static int emit_statements(Generator *generator, Ast *statement) {
                 }
                 break;
             case AST_PRINT_EXPR:
-                value = emit_expression(generator, statement->as.expression);
-                fprintf(generator->output,
-                        "  call i32 (ptr, ...) @printf(ptr @.fmt.%s, %s %s)\n",
-                        statement->as.expression->type == TYPE_STRING ? "str" :
-                        statement->as.expression->type == TYPE_CHAR ? "char" :
-                        statement->as.expression->type == TYPE_FLOAT ? "float" : "int",
-                        llvm_type(statement->as.expression->type), value.text);
+                if (!statement->as.expression->next) {         /* one value: printf("%d\n", v) */
+                    value = emit_expression(generator, statement->as.expression);
+                    fprintf(generator->output,
+                            "  call i32 (ptr, ...) @printf(ptr @.fmt.%s, %s %s)\n",
+                            statement->as.expression->type == TYPE_STRING ? "str" :
+                            statement->as.expression->type == TYPE_CHAR ? "char" :
+                            statement->as.expression->type == TYPE_FLOAT ? "float" : "int",
+                            llvm_type(statement->as.expression->type), value.text);
+                    break;
+                }
+                {                                              /* several values: a b c\n */
+                    Value *values;
+                    int count = 0;
+                    for (item = statement->as.expression; item; item = item->next) ++count;
+                    values = calloc((size_t)count, sizeof(*values));
+                    if (!values) {
+                        codegen_error(generator, "out of memory");
+                        return 0;
+                    }
+                    index = 0;                                 /* evaluate every value first */
+                    for (item = statement->as.expression; item; item = item->next)
+                        values[index++] = emit_expression(generator, item);
+                    index = 0;                                 /* then print them */
+                    for (item = statement->as.expression; item; item = item->next, ++index) {
+                        if (index) fputs("  call i32 (ptr, ...) @printf(ptr @.fmt.space)\n", generator->output);
+                        fprintf(generator->output,
+                                "  call i32 (ptr, ...) @printf(ptr @.fmt.%s.part, %s %s)\n",
+                                item->type == TYPE_STRING ? "str" :
+                                item->type == TYPE_CHAR ? "char" :
+                                item->type == TYPE_FLOAT ? "float" : "int",
+                                llvm_type(item->type), values[index].text);
+                    }
+                    fputs("  call i32 (ptr, ...) @printf(ptr @.fmt.newline)\n", generator->output);
+                    free(values);
+                }
                 break;
             case AST_IF:
                 value = emit_expression(generator, statement->as.conditional.condition);
@@ -694,6 +724,12 @@ int emit_llvm_ir(FILE *output, Ast *program) {
     fputs("@.fmt.str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n", output);
     fputs("@.fmt.char = private unnamed_addr constant [4 x i8] c\"%c\\0A\\00\"\n", output);
     fputs("@.fmt.float = private unnamed_addr constant [4 x i8] c\"%g\\0A\\00\"\n", output);
+    fputs("@.fmt.int.part = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n", output);
+    fputs("@.fmt.str.part = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n", output);
+    fputs("@.fmt.char.part = private unnamed_addr constant [3 x i8] c\"%c\\00\"\n", output);
+    fputs("@.fmt.float.part = private unnamed_addr constant [3 x i8] c\"%g\\00\"\n", output);
+    fputs("@.fmt.space = private unnamed_addr constant [2 x i8] c\" \\00\"\n", output);
+    fputs("@.fmt.newline = private unnamed_addr constant [2 x i8] c\"\\0A\\00\"\n", output);
     fputs("@.err.division = private unnamed_addr constant [33 x i8] c\"runtime error: division by zero\\0A\\00\"\n", output);
     fputs("@.err.modulo = private unnamed_addr constant [31 x i8] c\"runtime error: modulo by zero\\0A\\00\"\n", output);
     fputs("@.err.bounds = private unnamed_addr constant [42 x i8] c\"runtime error: array index out of bounds\\0A\\00\"\n", output);

@@ -70,8 +70,8 @@ operations (`add` vs `fadd`, `%d` vs `%g`, …). So semantic analysis must run b
 | Part | Owner | Files | Lines | Compiler phase |
 | --- | --- | --- | --- | --- |
 | 1 | Maahi Ibn Ahmar | `src/lexer.l`, `src/parser.y`, `include/frontend.h`, `src/main.c`, `Makefile` | 109 + 170 + 10 + 144 + 31 | Lexical + syntax analysis, driver, build |
-| 2 | Member 2 | `include/ast.h`, `src/ast.c`, `include/semantic.h`, `src/semantic.c` | 100 + 536 + 9 + 338 | AST, semantic analysis + type checking, interpreter (Phase 1) |
-| 3 | Member 3 | `include/codegen.h`, `src/codegen.c`, `tests/run_tests.sh`, `tests/programs/*`, `Dockerfile` | 10 + 723 + 155 | LLVM IR generation, AOT (Phase 2), testing |
+| 2 | Member 2 | `include/ast.h`, `src/ast.c`, `include/semantic.h`, `src/semantic.c` | 100 + 553 + 9 + 339 | AST, semantic analysis + type checking, interpreter (Phase 1) |
+| 3 | Member 3 | `include/codegen.h`, `src/codegen.c`, `tests/run_tests.sh`, `tests/programs/*`, `Dockerfile` | 10 + 759 + 164 | LLVM IR generation, AOT (Phase 2), testing |
 
 **Hand-off points (the "seams" — examiners love these):**
 
@@ -100,6 +100,7 @@ v[1] = v[0] + 5 kardo                # array element assign (bounds-checked at r
 agar (x bara hay 5) { ... } warna { ... }   # if / else (braces REQUIRED)
 jabtak (x chota hay 100) { ... }     # while
 dikhao(x) kardo                      # print any scalar + newline
+dikhao("x ye ha", x) kardo           # several values: separated by a space, one newline
 wapis 0 kardo                        # return (top level: program exit code)
 
 adad jama(adad a, adad b) {          # function: return type, name, typed params, block
@@ -173,7 +174,7 @@ make clean && make                          # builds bin/roman-urdu
 ./bin/roman-urdu compile examples/demo.ru build/demo.ll   # Phase 2: emit LLVM IR
 clang build/demo.ll -o build/demo && ./build/demo         # compile IR to native
 ./bin/roman-urdu build examples/demo.ru build/demo        # Phase 2 in one step
-make test                                   # 34 end-to-end checks of both modes
+make test                                   # 37 end-to-end checks of both modes
 make demo                                   # interpret + build + run demo
 echo $?                                     # shows the program's wapis value
 ```

@@ -20,7 +20,7 @@ Suggested schedule:
 3. Day 3: swap — quiz each other on the *seams* (Part 1 ↔ 2: parser actions call `ast_*`;
    Part 2 ↔ 3: codegen reads `Ast`; Part 1 ↔ 3: `build_executable` runs clang).
 4. Before the viva: on a Linux machine run `make clean && make test && make demo`
-   (34 checks, ends with `all tests passed`) so you can demo live.
+   (37 checks, ends with `all tests passed`) so you can demo live.
    On Maahi's Windows laptop this works in WSL: `wsl -d pdc`, then
    `cd "/mnt/d/Compiler Construction Project/roman-urdu-compiler"`.
 

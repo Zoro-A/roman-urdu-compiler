@@ -78,7 +78,7 @@ too — reply in the same language I use). Use small examples and draw control-f
      emit_llvm_ir (header lines, byte counts [4 x i8], [33 x i8], [31 x i8], [42 x i8],
      globals, @main first then the @f_ functions, implicit `ret i32 0`); emit_escaped_string.
   g) The test script: set -eu, set +e capture, expect_output, expect_failure, compile_and_check,
-     what all 34 checks cover; the Dockerfile, .dockerignore, .gitattributes.
+     what all 37 checks cover; the Dockerfile, .dockerignore, .gitattributes.
   Stop after each of a)–g) and ask me 3 quick questions before moving on. Don't move on until
   I answer correctly. Make me hand-write the IR for examples/factorial.ru and for a small
   function (e.g. jama from examples/functions.ru) at least once each.
