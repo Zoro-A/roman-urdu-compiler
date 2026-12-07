@@ -158,8 +158,8 @@ Keyword reference:
 | `agar` | If |
 | `warna` | Else |
 | `jabtak` | While |
-| `dikhao` | Print a string or integer expression |
-| `wapis` | Return from the program |
+| `dikhao` | Print a scalar expression |
+| `wapis` | Return from a function or the program |
 | `kardo` | End a statement |
 | `barabar` | Equal comparison (`==`) |
 | `nahibarabar` | Not-equal comparison (`!=`) |
@@ -244,8 +244,8 @@ The image builds the project and runs all tests during image creation. Its defau
 - `include/frontend.h` - Shared parser interface.
 - `include/semantic.h` - Shared semantic validation interface.
 - `src/ast.c` - AST construction, cleanup, symbol table, and interpreter execution.
-- `src/semantic.c` - Declaration and variable-use validation shared by both modes.
-- `src/codegen.c` - LLVM IR emission for expressions, variables, output, branches, and loops.
+- `src/semantic.c` - Shared type, declaration, function-call, and return validation.
+- `src/codegen.c` - LLVM IR emission for expressions, variables, arrays, functions, output, branches, and loops.
 - `examples/demo.ru` - Full demonstration of variables, branches, loops, strings, and arithmetic.
 - `examples/factorial.ru` - Small factorial example.
 - `examples/comparisons.ru` - Equality and inequality keyword example.
@@ -268,7 +268,7 @@ Generated files are placed under `build/` and `bin/`; both directories can be re
 - `flex: command not found` or `bison: command not found`: install the packages listed under Arch Linux Dependencies.
 - `clang: command not found`: install it with `sudo pacman -S clang`.
 - `line N: syntax error`: check for a missing `kardo`, parenthesis, or brace near the reported line.
-- `semantic error`: declare each variable once at top level before assigning or reading it.
+- `semantic error`: check declaration order, types, function arguments, and returns. Globals and function-local variables belong at the top level of their respective bodies.
 - `runtime error: division by zero` or `runtime error: modulo by zero`: correct the expression or input value.
 - `Permission denied` when running a script: invoke it through `sh tests/run_tests.sh`; executable permission is not required in that form.
 
